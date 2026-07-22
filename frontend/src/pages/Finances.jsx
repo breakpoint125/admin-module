@@ -14,6 +14,8 @@ import { Badge } from "@/components/ui/badge";
 import { Plus, Trash2, Pencil, TrendingUp, TrendingDown } from "lucide-react";
 import { toast } from "sonner";
 import { format } from "date-fns";
+import TeamSessions from "@/components/finances/TeamSessions";
+import PricingSettings from "@/components/finances/PricingSettings";
 
 const NONE = "__none__";
 
@@ -146,6 +148,7 @@ function TxnDialog({ open, onOpenChange, editing, onSaved }) {
 export default function Finances() {
   const [txns, setTxns] = useState([]);
   const [filter, setFilter] = useState("all");
+  const [view, setView] = useState("ledger");
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState(null);
 
@@ -180,10 +183,12 @@ export default function Finances() {
           <h1 className="font-heading text-4xl font-bold tracking-tight">Income & Expenses</h1>
           <p className="text-sm text-[#94A3B8] mt-1">All financial transactions in one place.</p>
         </div>
-        <Button onClick={openNew} data-testid="new-txn-btn"
-          className="bg-[#EAB308] hover:bg-[#FDE047] text-[#0A0A0E]">
-          <Plus className="w-4 h-4 mr-2" /> Add Transaction
-        </Button>
+        {view === "ledger" && (
+          <Button onClick={openNew} data-testid="new-txn-btn"
+            className="bg-[#EAB308] hover:bg-[#FDE047] text-[#0A0A0E]">
+            <Plus className="w-4 h-4 mr-2" /> Add Transaction
+          </Button>
+        )}
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
@@ -203,66 +208,81 @@ export default function Finances() {
         </div>
       </div>
 
-      <Tabs value={filter} onValueChange={setFilter}>
+      <Tabs value={view} onValueChange={setView}>
         <TabsList className="bg-[#14141A] border border-[#1F1F2E]">
-          <TabsTrigger value="all" data-testid="filter-all" className="data-[state=active]:bg-[#EAB308] data-[state=active]:text-[#0A0A0E]">All</TabsTrigger>
-          <TabsTrigger value="income" data-testid="filter-income" className="data-[state=active]:bg-[#EAB308] data-[state=active]:text-[#0A0A0E]">Income</TabsTrigger>
-          <TabsTrigger value="expense" data-testid="filter-expense" className="data-[state=active]:bg-[#EAB308] data-[state=active]:text-[#0A0A0E]">Expenses</TabsTrigger>
+          <TabsTrigger value="ledger" data-testid="view-ledger" className="data-[state=active]:bg-[#EAB308] data-[state=active]:text-[#0A0A0E]">Ledger</TabsTrigger>
+          <TabsTrigger value="teams" data-testid="view-teams" className="data-[state=active]:bg-[#EAB308] data-[state=active]:text-[#0A0A0E]">Team Sessions</TabsTrigger>
+          <TabsTrigger value="pricing" data-testid="view-pricing" className="data-[state=active]:bg-[#EAB308] data-[state=active]:text-[#0A0A0E]">Pricing Settings</TabsTrigger>
         </TabsList>
       </Tabs>
 
-      <div className="bg-[#14141A] border border-[#1F1F2E] rounded-lg overflow-hidden">
-        <table className="w-full text-sm">
-          <thead className="text-[11px] uppercase tracking-widest text-[#94A3B8] border-b border-[#1F1F2E]">
-            <tr>
-              <th className="text-left px-6 py-3">Date</th>
-              <th className="text-left px-6 py-3">Type</th>
-              <th className="text-left px-6 py-3">Category</th>
-              <th className="text-left px-6 py-3">Activity</th>
-              <th className="text-left px-6 py-3">Description</th>
-              <th className="text-right px-6 py-3">Amount</th>
-              <th className="text-right px-6 py-3"></th>
-            </tr>
-          </thead>
-          <tbody>
-            {filtered.length === 0 && (
-              <tr><td colSpan={7} className="px-6 py-12 text-center text-[#94A3B8]">No transactions yet</td></tr>
-            )}
-            {filtered.map((t) => (
-              <tr key={t.id} className="border-b border-[#1F1F2E] last:border-0 hover:bg-[#0A0A0E]/40" data-testid={`txn-row-${t.id}`}>
-                <td className="px-6 py-3">{format(new Date(t.date), "dd MMM yyyy")}</td>
-                <td className="px-6 py-3">
-                  <Badge variant="outline" className={`border-0 ${t.type === "income" ? "bg-[#10B981]/15 text-[#10B981]" : "bg-[#EF4444]/15 text-[#EF4444]"}`}>
-                    {t.type}
-                  </Badge>
-                </td>
-                <td className="px-6 py-3">{t.category}</td>
-                <td className="px-6 py-3 text-[#94A3B8]">
-                  {t.activity ? (
-                    <Badge variant="outline" className="border-[#1F1F2E] bg-[#EAB308]/10 text-[#EAB308]">
-                      {activityLabel(t.activity)}
-                    </Badge>
-                  ) : "—"}
-                </td>
-                <td className="px-6 py-3 text-[#94A3B8] max-w-xs truncate">{t.description || "—"}</td>
-                <td className={`px-6 py-3 text-right font-medium ${t.type === "income" ? "text-[#10B981]" : "text-[#EF4444]"}`}>
-                  {t.type === "income" ? "+" : "-"}{fmtINR(t.amount)}
-                </td>
-                <td className="px-6 py-3 text-right">
-                  <div className="flex items-center justify-end gap-2">
-                    <button onClick={() => openEdit(t)} data-testid={`edit-txn-${t.id}`} className="text-[#94A3B8] hover:text-white">
-                      <Pencil className="w-4 h-4" />
-                    </button>
-                    <button onClick={() => del(t.id)} data-testid={`delete-txn-${t.id}`} className="text-[#94A3B8] hover:text-[#EF4444]">
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      {view === "ledger" && (
+        <>
+          <Tabs value={filter} onValueChange={setFilter}>
+            <TabsList className="bg-[#14141A] border border-[#1F1F2E]">
+              <TabsTrigger value="all" data-testid="filter-all" className="data-[state=active]:bg-[#EAB308] data-[state=active]:text-[#0A0A0E]">All</TabsTrigger>
+              <TabsTrigger value="income" data-testid="filter-income" className="data-[state=active]:bg-[#EAB308] data-[state=active]:text-[#0A0A0E]">Income</TabsTrigger>
+              <TabsTrigger value="expense" data-testid="filter-expense" className="data-[state=active]:bg-[#EAB308] data-[state=active]:text-[#0A0A0E]">Expenses</TabsTrigger>
+            </TabsList>
+          </Tabs>
+
+          <div className="bg-[#14141A] border border-[#1F1F2E] rounded-lg overflow-hidden">
+            <table className="w-full text-sm">
+              <thead className="text-[11px] uppercase tracking-widest text-[#94A3B8] border-b border-[#1F1F2E]">
+                <tr>
+                  <th className="text-left px-6 py-3">Date</th>
+                  <th className="text-left px-6 py-3">Type</th>
+                  <th className="text-left px-6 py-3">Category</th>
+                  <th className="text-left px-6 py-3">Activity</th>
+                  <th className="text-left px-6 py-3">Description</th>
+                  <th className="text-right px-6 py-3">Amount</th>
+                  <th className="text-right px-6 py-3"></th>
+                </tr>
+              </thead>
+              <tbody>
+                {filtered.length === 0 && (
+                  <tr><td colSpan={7} className="px-6 py-12 text-center text-[#94A3B8]">No transactions yet</td></tr>
+                )}
+                {filtered.map((t) => (
+                  <tr key={t.id} className="border-b border-[#1F1F2E] last:border-0 hover:bg-[#0A0A0E]/40" data-testid={`txn-row-${t.id}`}>
+                    <td className="px-6 py-3">{format(new Date(t.date), "dd MMM yyyy")}</td>
+                    <td className="px-6 py-3">
+                      <Badge variant="outline" className={`border-0 ${t.type === "income" ? "bg-[#10B981]/15 text-[#10B981]" : "bg-[#EF4444]/15 text-[#EF4444]"}`}>
+                        {t.type}
+                      </Badge>
+                    </td>
+                    <td className="px-6 py-3">{t.category}</td>
+                    <td className="px-6 py-3 text-[#94A3B8]">
+                      {t.activity ? (
+                        <Badge variant="outline" className="border-[#1F1F2E] bg-[#EAB308]/10 text-[#EAB308]">
+                          {activityLabel(t.activity)}
+                        </Badge>
+                      ) : "—"}
+                    </td>
+                    <td className="px-6 py-3 text-[#94A3B8] max-w-xs truncate">{t.description || "—"}</td>
+                    <td className={`px-6 py-3 text-right font-medium ${t.type === "income" ? "text-[#10B981]" : "text-[#EF4444]"}`}>
+                      {t.type === "income" ? "+" : "-"}{fmtINR(t.amount)}
+                    </td>
+                    <td className="px-6 py-3 text-right">
+                      <div className="flex items-center justify-end gap-2">
+                        <button onClick={() => openEdit(t)} data-testid={`edit-txn-${t.id}`} className="text-[#94A3B8] hover:text-white">
+                          <Pencil className="w-4 h-4" />
+                        </button>
+                        <button onClick={() => del(t.id)} data-testid={`delete-txn-${t.id}`} className="text-[#94A3B8] hover:text-[#EF4444]">
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+
+      {view === "teams" && <TeamSessions />}
+      {view === "pricing" && <PricingSettings />}
 
       <TxnDialog open={dialogOpen} onOpenChange={setDialogOpen} editing={editing} onSaved={load} />
     </div>

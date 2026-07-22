@@ -44,6 +44,42 @@ ACTIVITIES = {
     "rc_construction": {"label": "RC Construction Vehicle", "count": 4},
 }
 
+# Default pricing seed for Team Sessions billing (editable afterwards via /api/pricing)
+DEFAULT_PRICING = [
+    {"key": "pool", "label": "Pool Table", "rate_type": "flat",
+     "billing_unit_minutes": 60, "flat_price": 280.0},
+    {"key": "snooker", "label": "Snooker", "rate_type": "flat",
+     "billing_unit_minutes": 60, "flat_price": 320.0},
+    {"key": "foosball", "label": "Foosball", "rate_type": "flat",
+     "billing_unit_minutes": 60, "flat_price": 300.0},
+    {"key": "ps5", "label": "PS5", "rate_type": "tiered_qty",
+     "billing_unit_minutes": 60, "tiers": [
+        {"min_qty": 1, "max_qty": 1, "price": 150.0},
+        {"min_qty": 2, "max_qty": 2, "price": 300.0},
+        {"min_qty": 3, "max_qty": 3, "price": 450.0},
+        {"min_qty": 4, "max_qty": 4, "price": 500.0},
+     ]},
+    {"key": "rc_drift", "label": "RC Drift Cars", "rate_type": "tiered_qty",
+     "billing_unit_minutes": 15, "tiers": [
+        {"min_qty": 1, "max_qty": 1, "price": 150.0},
+        {"min_qty": 2, "max_qty": 3, "price": 140.0},
+        {"min_qty": 4, "max_qty": None, "price": 125.0},
+     ]},
+    {"key": "rc_construction", "label": "RC Construction", "rate_type": "tiered_qty",
+     "billing_unit_minutes": 15, "tiers": [
+        {"min_qty": 1, "max_qty": 1, "price": 150.0},
+        {"min_qty": 2, "max_qty": 3, "price": 140.0},
+        {"min_qty": 4, "max_qty": None, "price": 125.0},
+     ]},
+    {"key": "rc_crawler", "label": "RC Off-Road", "rate_type": "per_model",
+     "billing_unit_minutes": 15, "models": [
+        {"key": "bronco", "label": "Bronco", "price": 150.0},
+        {"key": "mjx", "label": "MJX", "price": 150.0},
+        {"key": "land_cruiser", "label": "Land Cruiser", "price": 140.0},
+        {"key": "base_model", "label": "Base Model", "price": 125.0},
+     ]},
+]
+
 
 # ------- Helpers -------
 def hash_password(pw: str) -> str:
@@ -135,6 +171,90 @@ async def me(current=Depends(get_current_user)):
 @api.get("/config/activities")
 async def get_activities():
     return [{"key": k, **v} for k, v in ACTIVITIES.items()]
+
+
+# =====================================================
+# PRICING (Team Sessions billing config)
+# =====================================================
+class PriceTier(BaseModel):
+    min_qty: int
+    max_qty: Optional[int] = None
+    price: float
+
+
+class PriceModel(BaseModel):
+    key: str
+    label: str
+    price: float
+
+
+class PricingRuleUpdate(BaseModel):
+    flat_price: Optional[float] = None
+    tiers: Optional[List[PriceTier]] = None
+    models: Optional[List[PriceModel]] = None
+
+
+@api.get("/pricing")
+async def list_pricing(_=Depends(get_current_user)):
+    docs = await db.pricing_rules.find({}).to_list(100)
+    return [serialize(d) for d in docs]
+
+
+@api.put("/pricing/{key}")
+async def update_pricing(key: str, body: PricingRuleUpdate, _=Depends(get_current_user)):
+    rule = await db.pricing_rules.find_one({"key": key})
+    if not rule:
+        raise HTTPException(404, "Unknown pricing key")
+    upd = {}
+    if body.flat_price is not None:
+        upd["flat_price"] = body.flat_price
+    if body.tiers is not None:
+        upd["tiers"] = [t.model_dump() for t in body.tiers]
+    if body.models is not None:
+        upd["models"] = [m.model_dump() for m in body.models]
+    if rule["rate_type"] == "flat" and "flat_price" not in upd:
+        raise HTTPException(400, "flat_price is required for this rule")
+    if rule["rate_type"] == "tiered_qty" and "tiers" not in upd:
+        raise HTTPException(400, "tiers is required for this rule")
+    if rule["rate_type"] == "per_model" and "models" not in upd:
+        raise HTTPException(400, "models is required for this rule")
+    upd["updated_at"] = to_iso(datetime.now(timezone.utc))
+    await db.pricing_rules.update_one({"key": key}, {"$set": upd})
+    doc = await db.pricing_rules.find_one({"key": key})
+    return serialize(doc)
+
+
+def _tier_price_for_qty(tiers: list, qty: int) -> float:
+    matches = [t for t in tiers if t["min_qty"] <= qty and (t.get("max_qty") is None or qty <= t["max_qty"])]
+    if not matches:
+        # fall back to the highest-bound tier for quantities above every defined range
+        matches = [max(tiers, key=lambda t: t["min_qty"])]
+    return matches[0]["price"]
+
+
+def compute_session_amount(rule: dict, quantity: Optional[int], models_selected: Optional[list], minutes: float):
+    unit_minutes = rule["billing_unit_minutes"]
+    if rule["rate_type"] == "flat":
+        interval_price = rule["flat_price"]
+    elif rule["rate_type"] == "tiered_qty":
+        if not quantity or quantity < 1:
+            raise HTTPException(400, "quantity is required for this activity")
+        interval_price = quantity * _tier_price_for_qty(rule["tiers"], quantity)
+    elif rule["rate_type"] == "per_model":
+        if not models_selected:
+            raise HTTPException(400, "at least one model selection is required for this activity")
+        price_by_key = {m["key"]: m["price"] for m in rule["models"]}
+        interval_price = 0.0
+        for sel in models_selected:
+            if sel["key"] not in price_by_key:
+                raise HTTPException(400, f"Unknown model '{sel['key']}' for this activity")
+            interval_price += sel["qty"] * price_by_key[sel["key"]]
+    else:
+        raise HTTPException(400, "Unsupported rate_type")
+
+    per_minute_rate = interval_price / unit_minutes
+    amount = round(minutes * per_minute_rate, 2)
+    return amount, per_minute_rate
 
 
 # =====================================================
@@ -326,6 +446,193 @@ async def update_txn(txn_id: str, body: TxnUpdate, _=Depends(get_current_user)):
 async def delete_txn(txn_id: str, _=Depends(get_current_user)):
     await db.transactions.delete_one({"_id": ObjectId(txn_id)})
     return {"ok": True}
+
+
+# =====================================================
+# TEAMS (Team-based transaction & billing system)
+# =====================================================
+class TeamCreate(BaseModel):
+    name: Optional[str] = ""
+    num_players: Optional[int] = None
+
+
+class ModelSelection(BaseModel):
+    key: str
+    qty: int
+
+
+class SessionCreate(BaseModel):
+    activity: str
+    quantity: Optional[int] = None
+    models: Optional[List[ModelSelection]] = None
+
+
+async def _get_team_or_404(team_id: str) -> dict:
+    team = await db.teams.find_one({"_id": ObjectId(team_id)})
+    if not team:
+        raise HTTPException(404, "Team not found")
+    return team
+
+
+async def _get_session_or_404(team_id: str, session_id: str) -> dict:
+    session = await db.team_sessions.find_one({"_id": ObjectId(session_id), "team_id": team_id})
+    if not session:
+        raise HTTPException(404, "Session not found")
+    return session
+
+
+@api.post("/teams")
+async def create_team(body: TeamCreate, _=Depends(get_current_user)):
+    doc = body.model_dump()
+    doc["status"] = "active"
+    doc["created_at"] = to_iso(datetime.now(timezone.utc))
+    res = await db.teams.insert_one(doc)
+    doc["_id"] = res.inserted_id
+    return serialize(doc)
+
+
+@api.get("/teams")
+async def list_teams(status: Optional[str] = None, _=Depends(get_current_user)):
+    q: dict = {}
+    if status:
+        q["status"] = status
+    teams = await db.teams.find(q).sort("created_at", -1).to_list(1000)
+    if not teams:
+        return []
+    team_ids = [str(t["_id"]) for t in teams]
+    sessions = await db.team_sessions.find({"team_id": {"$in": team_ids}}).sort("created_at", 1).to_list(5000)
+    by_team: dict = {}
+    for s in sessions:
+        by_team.setdefault(s["team_id"], []).append(serialize(s))
+    out = []
+    for t in teams:
+        d = serialize(t)
+        d["sessions"] = by_team.get(d["id"], [])
+        out.append(d)
+    return out
+
+
+@api.delete("/teams/{team_id}")
+async def delete_team(team_id: str, _=Depends(get_current_user)):
+    await _get_team_or_404(team_id)
+    completed = await db.team_sessions.count_documents({"team_id": team_id, "status": "completed"})
+    if completed:
+        raise HTTPException(400, "Cannot delete a team with completed sessions")
+    await db.team_sessions.delete_many({"team_id": team_id})
+    await db.teams.delete_one({"_id": ObjectId(team_id)})
+    return {"ok": True}
+
+
+@api.post("/teams/{team_id}/sessions")
+async def add_session(team_id: str, body: SessionCreate, _=Depends(get_current_user)):
+    team = await _get_team_or_404(team_id)
+    if team["status"] != "active":
+        raise HTTPException(400, "Team is not active")
+    rule = await db.pricing_rules.find_one({"key": body.activity})
+    if not rule:
+        raise HTTPException(400, "Invalid activity")
+    if rule["rate_type"] == "tiered_qty" and (not body.quantity or body.quantity < 1):
+        raise HTTPException(400, "quantity is required for this activity")
+    if rule["rate_type"] == "per_model" and not body.models:
+        raise HTTPException(400, "at least one model selection is required for this activity")
+
+    doc = {
+        "team_id": team_id,
+        "activity": body.activity,
+        "quantity": body.quantity,
+        "models": [m.model_dump() for m in body.models] if body.models else None,
+        "status": "pending",
+        "start_time": None,
+        "stop_time": None,
+        "duration_minutes": None,
+        "amount": None,
+        "transaction_id": None,
+        "created_at": to_iso(datetime.now(timezone.utc)),
+    }
+    res = await db.team_sessions.insert_one(doc)
+    doc["_id"] = res.inserted_id
+    return serialize(doc)
+
+
+@api.patch("/teams/{team_id}/sessions/{session_id}/start")
+async def start_session(team_id: str, session_id: str, _=Depends(get_current_user)):
+    session = await _get_session_or_404(team_id, session_id)
+    if session["status"] != "pending":
+        raise HTTPException(400, "Session already started")
+    now = to_iso(datetime.now(timezone.utc))
+    await db.team_sessions.update_one(
+        {"_id": ObjectId(session_id)},
+        {"$set": {"status": "active", "start_time": now}},
+    )
+    doc = await db.team_sessions.find_one({"_id": ObjectId(session_id)})
+    return serialize(doc)
+
+
+@api.patch("/teams/{team_id}/sessions/{session_id}/stop")
+async def stop_session(team_id: str, session_id: str, _=Depends(get_current_user)):
+    session = await _get_session_or_404(team_id, session_id)
+    if session["status"] != "active":
+        raise HTTPException(400, "Session is not active")
+    team = await _get_team_or_404(team_id)
+    rule = await db.pricing_rules.find_one({"key": session["activity"]})
+    if not rule:
+        raise HTTPException(400, "Pricing rule missing for this activity")
+
+    start_dt = datetime.fromisoformat(session["start_time"])
+    stop_dt = datetime.now(timezone.utc)
+    minutes = (stop_dt - start_dt).total_seconds() / 60
+    amount, _rate = compute_session_amount(rule, session.get("quantity"), session.get("models"), minutes)
+    stop_iso = to_iso(stop_dt)
+
+    txn_doc = {
+        "type": "income",
+        "category": "Team Session",
+        "activity": session["activity"],
+        "amount": amount,
+        "description": f"Team Session · {team.get('name') or 'Walk-in'} · {rule['label']}",
+        "date": stop_iso,
+        "team_id": team_id,
+        "session_id": session_id,
+        "created_at": stop_iso,
+    }
+    txn_res = await db.transactions.insert_one(txn_doc)
+
+    await db.team_sessions.update_one(
+        {"_id": ObjectId(session_id)},
+        {"$set": {
+            "status": "completed",
+            "stop_time": stop_iso,
+            "duration_minutes": round(minutes, 2),
+            "amount": amount,
+            "transaction_id": str(txn_res.inserted_id),
+        }},
+    )
+    doc = await db.team_sessions.find_one({"_id": ObjectId(session_id)})
+    return serialize(doc)
+
+
+@api.post("/teams/{team_id}/end")
+async def end_team(team_id: str, _=Depends(get_current_user)):
+    team = await _get_team_or_404(team_id)
+    if team["status"] != "active":
+        raise HTTPException(400, "Team is already ended")
+    open_sessions = await db.team_sessions.count_documents(
+        {"team_id": team_id, "status": {"$in": ["pending", "active"]}}
+    )
+    if open_sessions:
+        raise HTTPException(400, "Stop all sessions before ending the team")
+
+    completed = await db.team_sessions.find({"team_id": team_id, "status": "completed"}).to_list(1000)
+    total = sum(s["amount"] for s in completed)
+    ended_at = to_iso(datetime.now(timezone.utc))
+    await db.teams.update_one(
+        {"_id": ObjectId(team_id)},
+        {"$set": {"status": "completed", "ended_at": ended_at, "total_amount": round(total, 2)}},
+    )
+    doc = await db.teams.find_one({"_id": ObjectId(team_id)})
+    out = serialize(doc)
+    out["sessions"] = [serialize(s) for s in completed]
+    return out
 
 
 # =====================================================
@@ -634,6 +941,14 @@ async def startup():
     await db.users.create_index("email", unique=True)
     await db.bookings.create_index([("activity", 1), ("start_time", 1)])
     await db.transactions.create_index("date")
+    await db.team_sessions.create_index("team_id")
+    await db.teams.create_index("status")
+
+    if await db.pricing_rules.count_documents({}) == 0:
+        seeded_at = to_iso(datetime.now(timezone.utc))
+        await db.pricing_rules.insert_many([{**p, "updated_at": seeded_at} for p in DEFAULT_PRICING])
+        logger.info("Pricing rules seeded")
+
     admin_email = os.environ["ADMIN_EMAIL"].lower()
     admin_password = os.environ["ADMIN_PASSWORD"]
     existing = await db.users.find_one({"email": admin_email})
