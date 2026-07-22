@@ -1,0 +1,39 @@
+{
+  "summary": "Tested the 4 new features (booking conflict detection, edit dialogs, auto-income on completion, transactions.activity + income_by_activity). Backend 10/11 endpoints working correctly, frontend testids and flows for Bookings/Finances/Dashboard verified. One backend bug found: PATCH /bookings conflict check does not run when only unit_index changes (skips conflict on unit-move without time change).",
+  "tested_scope": ["backend", "frontend", "integration"],
+  "passed": [
+    "POST /api/bookings overlapping same activity+unit+time -> 409 with detail message",
+    "POST /api/bookings non-overlapping (different unit_index) -> 200",
+    "PATCH /api/bookings changing only customer_name/price without time -> 200 (no false conflict)",
+    "PATCH /api/bookings {status:'completed'} auto-creates income txn (type=income, category=Bookings, activity=ps5, amount=500, description='Booking · TestA')",
+    "PATCH completed a second time -> NO duplicate income txn (idempotent transition guard)",
+    "POST /api/transactions with optional activity persists activity; GET returns it",
+    "PATCH /api/transactions/{id} updates activity (snooker -> pool verified)",
+    "GET /api/analytics/summary returns income_by_activity array with {activity,label,income}, only income>0 entries, sorted desc",
+    "Frontend Bookings: testids edit-booking-{id}, complete-booking-{id}, delete-booking-{id}, new-booking-btn all present",
+    "Frontend Bookings: Edit dialog opens pre-filled (customer name, phone, start_time, duration, price populated)",
+    "Frontend Finances: table has Activity column showing 'PS5' badge for txn with activity, '—' for null",
+    "Frontend Finances: edit-txn-{id} + delete-txn-{id} present for each row; new-txn-btn opens dialog",
+    "Frontend Finances: txn dialog has testid 'txn-activity' Select with '— None / General —' + 7 activities (Pool Table, Snooker Table, Foosball Table, PS5, RC Crawler, RC Drift Car, RC Construction)",
+    "Frontend Dashboard: 'Revenue by Activity' section renders and shows PS5 (from auto-generated income txn)"
+  ],
+  "failed": [
+    {
+      "area": "backend PATCH /api/bookings conflict check",
+      "issue": "When PATCH body contains only unit_index (or activity) change without start_time/duration_minutes, the _check_conflict is skipped. Moving a booking from unit 1 to unit 0 (already occupied by another same-day booking) returned 200 instead of 409.",
+      "evidence": "In server.py line 225: `if \"start_time\" in upd or \"duration_minutes\" in upd:` guards the entire conflict-check block. Reproduced: created b1 on ps5/unit0 and b3 on ps5/unit1 at same start; PATCH b3 {unit_index:0} returned 200. Expected 409.",
+      "priority": "MEDIUM"
+    }
+  ],
+  "action_items": [
+    "In backend/server.py update_booking: also run _check_conflict when 'unit_index' or 'activity' fields are present in the PATCH body (not only when start_time/duration_minutes change). E.g. change guard to: if any(k in upd for k in ('start_time','duration_minutes','unit_index','activity')): ..."
+  ],
+  "not_tested": [
+    "Frontend conflict-error toast on booking create (skipped to avoid over-modifying test state; backend 409 verified so surface is very likely to render)",
+    "Frontend Complete button click flow end-to-end (backend PATCH completed + income creation verified via API; frontend testid confirmed present)",
+    "Frontend switching txn type income->expense clears activity value (UI-only rule; not verified interactively)"
+  ],
+  "success_rate": {"backend": "91% (10/11)", "frontend": "100% of visited checks"},
+  "retest_needed": true,
+  "full_testing_deferred": true
+}

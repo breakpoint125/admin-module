@@ -1,0 +1,75 @@
+{
+  "theme": "Dark",
+  "archetype": "Archetype 2 (Performance Pro) meets Archetype 5 (Luxury) - Tactical Command Center for Gaming Lounge",
+  "typography": {
+    "fonts": "Headings: 'Outfit', Body: 'IBM Plex Sans'",
+    "scale": {
+      "h1": "text-4xl tracking-tight font-bold",
+      "h2": "text-2xl tracking-tight font-semibold",
+      "h3": "text-xl font-medium",
+      "body": "text-sm leading-relaxed"
+    },
+    "rules": "Never center by default. Left-align for dashboards. Ensure tracking-tight on all headings."
+  },
+  "colors": {
+    "background": "#0A0A0E",
+    "surface": "#14141A",
+    "primary": "#EAB308",
+    "primary_hover": "#FDE047",
+    "primary_text": "#0A0A0E",
+    "secondary": "#3B82F6",
+    "text_primary": "#F8FAFC",
+    "text_secondary": "#94A3B8",
+    "border": "#1F1F2E",
+    "success": "#10B981",
+    "danger": "#EF4444",
+    "rules": "Primary CTA (Cyber Yellow) must have dark text for contrast. Surfaces must use the tinted dark gray (#14141A). No pure #000000."
+  },
+  "spacing_and_layout": {
+    "grid": "Control Room Grid (grid-cols-1 md:grid-cols-3 lg:grid-cols-4) with gap-6.",
+    "card_padding": "p-6",
+    "card_style": "Flat solid background, 1px subtle border (border-[#1F1F2E]), no shadow. Subtle hover lift.",
+    "rules": "Generous spacing. Direct children of grids only. Prevent content cutoff in tabs/menus."
+  },
+  "components": {
+    "sidebar": "Flat solid left sidebar (#0A0A0E), 1px right border. High contrast active states with a Cyber Yellow left border indicator.",
+    "buttons": "Slightly rounded (rounded-md). High contrast text. Primary buttons use #EAB308 background with #0A0A0E text.",
+    "inputs": "Shadcn standard customized: dark background #0A0A0E, 1px border #1F1F2E. Focus state ring #EAB308.",
+    "tables": "Dense layout, strictly borders. Action menus in the last column. Left-aligned data.",
+    "charts": "Recharts. Grid lines opacity 10%. Line/Bar colors use Primary (#EAB308) and Secondary (#3B82F6) hex codes. Text white/gray.",
+    "calendar": "Shadcn calendar, customized for dark mode with yellow accents for selected dates.",
+    "dialogs": "Solid dark background (#14141A) with 1px border. No glassmorphism on forms."
+  },
+  "animations": {
+    "hover": "transition: transform 0.2s ease, opacity 0.2s ease, border-color 0.2s ease",
+    "cards": "Hover state: -translate-y-1, border-color changes to rgba(255,255,255,0.2)."
+  },
+  "accessibility": {
+    "contrast": "Ensure text meets APCA standards. Active/Hover states must be clearly differentiated.",
+    "testing": "All interactive elements MUST include data-testid attributes (e.g., data-testid='login-button', data-testid='sidebar-nav-bookings')."
+  },
+  "media": {
+    "login_background": {
+      "url": "https://images.pexels.com/photos/36899797/pexels-photo-36899797.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940",
+      "description": "Modern gaming room interior featuring neon sign, used for login screen hero background."
+    },
+    "lounge_placeholder": {
+      "url": "https://images.unsplash.com/photo-1650090974911-94b90ea2a833?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjAzNDR8MHwxfHNlYXJjaHwxfHxkYXJrJTIwcG9vbCUyMHRhYmxlJTIwbG91bmdlfGVufDB8fHx8MTc4MzM2NDcwNXww&ixlib=rb-4.1.0&q=85",
+      "description": "Dark pool table lounge image for empty states, profile banners, or dashboard visual flair."
+    }
+  },
+  "instructions_to_main_agent": [
+    "Implement the 'Break Point' gaming center admin dashboard using a strict Dark Theme.",
+    "Apply 'Outfit' font for headings and 'IBM Plex Sans' for body text. Install if necessary.",
+    "Ensure 'data-testid' is present on EVERY button, link, form input, and interactive tab.",
+    "Create the Owner Login page using the 'login_background' media URL as a full-page background with a dark overlay (bg-black/60).",
+    "Build the Dashboard page with a Control Room grid. Include Recharts visualizations (Income vs Expenses trend, Popular Activities).",
+    "Build the Bookings page with a calendar view per activity (Pool, Snooker, Foosball, PS5, RC Crawlers, RC Drift Cars, RC Construction Vehicles).",
+    "Build Income & Expenses page with data tables (list, filter, add, edit, delete).",
+    "Build Maintenance page to log tasks per equipment.",
+    "Build Reminders page with simple calendar and list.",
+    "Implement Reports page with an 'Export to Excel' function (xlsx library).",
+    "Do NOT use Space Grotesk. Do NOT use default inter for headings. Stick to the provided typography.",
+    "Ensure the sidebar is responsive but heavily favored for desktop SaaS usage."
+  ]
+}

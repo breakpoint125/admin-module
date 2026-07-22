@@ -1,0 +1,76 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@import url('https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap');
+
+body {
+    margin: 0;
+    font-family: 'IBM Plex Sans', ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    background: #0A0A0E;
+    color: #F8FAFC;
+}
+
+.font-heading {
+    font-family: 'Outfit', ui-sans-serif, system-ui;
+}
+
+::selection {
+    background: #EAB308;
+    color: #0A0A0E;
+}
+
+/* Scrollbar */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: #0A0A0E; }
+::-webkit-scrollbar-thumb { background: #1F1F2E; border-radius: 6px; }
+::-webkit-scrollbar-thumb:hover { background: #2a2a3d; }
+
+@layer base {
+    :root {
+        --background: 240 10% 4%;
+        --foreground: 210 40% 98%;
+        --card: 240 10% 8%;
+        --card-foreground: 210 40% 98%;
+        --popover: 240 10% 8%;
+        --popover-foreground: 210 40% 98%;
+        --primary: 45 93% 47%;
+        --primary-foreground: 240 10% 4%;
+        --secondary: 240 6% 12%;
+        --secondary-foreground: 210 40% 98%;
+        --muted: 240 6% 12%;
+        --muted-foreground: 215 20% 65%;
+        --accent: 240 6% 12%;
+        --accent-foreground: 210 40% 98%;
+        --destructive: 0 84% 60%;
+        --destructive-foreground: 210 40% 98%;
+        --border: 240 10% 15%;
+        --input: 240 10% 15%;
+        --ring: 45 93% 47%;
+        --radius: 0.5rem;
+        --chart-1: 45 93% 47%;
+        --chart-2: 217 91% 60%;
+        --chart-3: 160 84% 39%;
+        --chart-4: 0 84% 60%;
+        --chart-5: 280 65% 60%;
+    }
+}
+
+@layer base {
+    * { @apply border-border; }
+    body { @apply bg-background text-foreground; }
+}
+
+@layer base {
+    [data-debug-wrapper="true"] { display: contents !important; }
+    [data-debug-wrapper="true"] > * {
+        margin-left: inherit; margin-right: inherit; margin-top: inherit; margin-bottom: inherit;
+        padding-left: inherit; padding-right: inherit; padding-top: inherit; padding-bottom: inherit;
+        column-gap: inherit; row-gap: inherit; gap: inherit;
+        border-left-width: inherit; border-right-width: inherit; border-top-width: inherit; border-bottom-width: inherit;
+        border-left-style: inherit; border-right-style: inherit; border-top-style: inherit; border-bottom-style: inherit;
+        border-left-color: inherit; border-right-color: inherit; border-top-color: inherit; border-bottom-color: inherit;
+    }
+}

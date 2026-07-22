@@ -1,0 +1,30 @@
+{
+  "summary": "First-finish smoke test for Break Point admin. Backend auth, CRUD, analytics, and Excel export verified. Frontend end-to-end flow (unauth redirect -> login -> dashboard KPIs+charts -> bookings creation -> activity tab switching -> PS5 multi-unit selector -> finances -> reports -> logout) all working.",
+  "tested_scope": ["frontend", "backend", "auth", "integration"],
+  "passed": [
+    "GET /api/bookings, /api/transactions, /api/maintenance, /api/reminders, /api/analytics/summary all return 401 without token",
+    "POST /api/auth/login with owner@breakpoint.com/breakpoint123 returns JWT (key 'token') + user object",
+    "GET /api/auth/me returns owner profile with Bearer token",
+    "GET /api/analytics/summary returns kpis + monthly + popularity structure",
+    "POST /api/bookings creates pool booking, GET lists it, DELETE removes it (200 ok:true)",
+    "POST /api/transactions (income) creates txn",
+    "GET /api/reports/export?kind=all|transactions|bookings|maintenance all return 200 with correct xlsx content-type (openxmlformats spreadsheet), ~6KB file",
+    "Unauthenticated visit to / redirects to /login",
+    "Login flow logs owner in and lands on Dashboard",
+    "Dashboard shows all 6 KPI cards (income-month, expense-month, profit-month, bookings, maintenance, reminders) and multiple recharts SVGs (income vs expense + popular activities)",
+    "Bookings page shows all 7 activity tabs: pool, snooker, foosball, ps5, rc_crawler, rc_drift, rc_construction",
+    "New Booking dialog opens, creates a pool booking, dialog closes on submit",
+    "PS5 tab shows unit selector (booking-unit) in dialog for multi-unit activity",
+    "Finances page loads with new-txn-btn present",
+    "Reports page loads with download-report-btn present",
+    "Logout button clears session and redirects to /login"
+  ],
+  "failed": [],
+  "action_items": [
+    "Minor a11y: DialogContent missing Description/aria-describedby (Radix warning) — not blocking",
+    "Note: Login response key is 'token' (not 'access_token' as hinted in test_credentials.md) — docs mismatch but frontend code is aligned"
+  ],
+  "success_rate": {"backend": "100%", "frontend": "100%"},
+  "retest_needed": false,
+  "full_testing_deferred": true
+}
