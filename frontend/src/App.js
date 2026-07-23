@@ -10,6 +10,8 @@ import Finances from "@/pages/Finances";
 import Maintenance from "@/pages/Maintenance";
 import Reminders from "@/pages/Reminders";
 import Reports from "@/pages/Reports";
+import Customers from "@/pages/Customers";
+import Community from "@/pages/Community";
 import { Loader2 } from "lucide-react";
 
 function Protected({ children }) {
@@ -33,6 +35,8 @@ function App() {
           <Route path="/" element={<Protected><Dashboard /></Protected>} />
           <Route path="/bookings" element={<Protected><Bookings /></Protected>} />
           <Route path="/finances" element={<Protected><Finances /></Protected>} />
+          <Route path="/customers" element={<Protected><Customers /></Protected>} />
+          <Route path="/community" element={<Protected><Community /></Protected>} />
           <Route path="/maintenance" element={<Protected><Maintenance /></Protected>} />
           <Route path="/reminders" element={<Protected><Reminders /></Protected>} />
           <Route path="/reports" element={<Protected><Reports /></Protected>} />

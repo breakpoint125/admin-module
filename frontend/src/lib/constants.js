@@ -29,3 +29,10 @@ export const fmtINR = (n) =>
     currency: "INR",
     maximumFractionDigits: 0,
   }).format(n || 0);
+
+export const INDIAN_PHONE_REGEX = /^[6-9]\d{9}$/;
+
+export const isValidIndianPhone = (raw) => {
+  const digits = (raw || "").replace(/[^0-9]/g, "").replace(/^(91)(\d{10})$/, "$2").replace(/^0(\d{10})$/, "$1");
+  return INDIAN_PHONE_REGEX.test(digits);
+};

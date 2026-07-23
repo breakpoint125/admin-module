@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import api from "@/lib/api";
-import { ACTIVITIES, activityLabel, activityCount, fmtINR, bookingActivities } from "@/lib/constants";
+import { ACTIVITIES, activityLabel, activityCount, fmtINR, bookingActivities, isValidIndianPhone } from "@/lib/constants";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -136,8 +136,11 @@ function BookingDialog({ open, onOpenChange, defaultActivity, editing, onSaved }
           </div>
           <div>
             <Label className="text-[#94A3B8]">Phone</Label>
-            <Input required value={form.customer_phone} onChange={(e) => setForm({ ...form, customer_phone: e.target.value })}
+            <Input required type="tel" value={form.customer_phone} onChange={(e) => setForm({ ...form, customer_phone: e.target.value })}
               data-testid="booking-customer-phone" className="bg-[#0A0A0E] border-[#1F1F2E]" />
+            {form.customer_phone.length > 0 && !isValidIndianPhone(form.customer_phone) && (
+              <p className="text-xs text-[#EF4444] mt-1">Enter a valid 10-digit Indian mobile number</p>
+            )}
           </div>
           <div>
             <Label className="text-[#94A3B8]">Start Time</Label>
@@ -163,7 +166,7 @@ function BookingDialog({ open, onOpenChange, defaultActivity, editing, onSaved }
               className="bg-[#0A0A0E] border-[#1F1F2E]" />
           </div>
           <DialogFooter className="col-span-2">
-            <Button type="submit" disabled={form.activities.length === 0} data-testid="booking-submit-btn"
+            <Button type="submit" disabled={form.activities.length === 0 || !isValidIndianPhone(form.customer_phone)} data-testid="booking-submit-btn"
               className="bg-[#EAB308] hover:bg-[#FDE047] text-[#0A0A0E] disabled:opacity-30">
               {editing ? "Update Booking" : "Create Booking"}
             </Button>

@@ -6,10 +6,11 @@ load_dotenv(ROOT_DIR / '.env')
 import os
 import io
 import re
+import math
 import logging
 import bcrypt
 import jwt
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone, timedelta, date
 from typing import List, Optional, Literal
 from bson import ObjectId
 from openpyxl import Workbook
@@ -53,20 +54,20 @@ DEFAULT_PRICING = [
      "billing_unit_minutes": 60, "flat_price": 320.0},
     {"key": "foosball", "label": "Foosball", "rate_type": "flat",
      "billing_unit_minutes": 60, "flat_price": 300.0},
-    {"key": "ps5", "label": "PS5", "rate_type": "tiered_qty",
+    {"key": "ps5", "label": "PS5", "rate_type": "tiered_qty", "tier_pricing": "exact",
      "billing_unit_minutes": 60, "tiers": [
         {"min_qty": 1, "max_qty": 1, "price": 150.0},
         {"min_qty": 2, "max_qty": 2, "price": 300.0},
         {"min_qty": 3, "max_qty": 3, "price": 450.0},
         {"min_qty": 4, "max_qty": 4, "price": 500.0},
      ]},
-    {"key": "rc_drift", "label": "RC Drift Cars", "rate_type": "tiered_qty",
+    {"key": "rc_drift", "label": "RC Drift Cars", "rate_type": "tiered_qty", "tier_pricing": "per_unit",
      "billing_unit_minutes": 15, "tiers": [
         {"min_qty": 1, "max_qty": 1, "price": 150.0},
         {"min_qty": 2, "max_qty": 3, "price": 140.0},
         {"min_qty": 4, "max_qty": None, "price": 125.0},
      ]},
-    {"key": "rc_construction", "label": "RC Construction", "rate_type": "tiered_qty",
+    {"key": "rc_construction", "label": "RC Construction", "rate_type": "tiered_qty", "tier_pricing": "per_unit",
      "billing_unit_minutes": 15, "tiers": [
         {"min_qty": 1, "max_qty": 1, "price": 150.0},
         {"min_qty": 2, "max_qty": 3, "price": 140.0},
@@ -136,6 +137,67 @@ def serialize(doc: dict) -> dict:
         return doc
     doc["id"] = str(doc.pop("_id"))
     return doc
+
+
+# ------- Phone / Customer helpers -------
+INDIAN_PHONE_RE = re.compile(r"^[6-9]\d{9}$")
+
+
+def normalize_phone(raw: str) -> str:
+    digits = re.sub(r"[^0-9]", "", raw or "")
+    if digits.startswith("91") and len(digits) == 12:
+        digits = digits[2:]
+    elif digits.startswith("0") and len(digits) == 11:
+        digits = digits[1:]
+    if not INDIAN_PHONE_RE.match(digits):
+        raise HTTPException(400, "Enter a valid 10-digit Indian mobile number")
+    return digits
+
+
+async def _record_visit(
+    phone: str,
+    name: str,
+    email: Optional[str],
+    revenue: float,
+    activity_minutes: dict,
+    visit_date: date,
+    balance_delta: float = 0.0,
+):
+    now_iso = to_iso(datetime.now(timezone.utc))
+    existing = await db.customers.find_one({"phone": phone})
+    visit_iso = visit_date.isoformat()
+    inc = {"total_revenue": revenue, "loyalty_points": math.floor(revenue / 100)}
+    time_inc = {f"time_by_activity.{k}": v for k, v in activity_minutes.items() if v}
+    inc.update(time_inc)
+    if balance_delta:
+        inc["balance"] = balance_delta
+
+    if existing:
+        upd: dict = {"last_visit_at": now_iso, "updated_at": now_iso}
+        if name:
+            upd["name"] = name
+        if email:
+            upd["email"] = email
+        update_ops: dict = {"$set": upd, "$inc": inc}
+        if visit_iso not in (existing.get("visit_dates") or []):
+            update_ops["$push"] = {"visit_dates": visit_iso}
+        await db.customers.update_one({"phone": phone}, update_ops)
+    else:
+        await db.customers.insert_one({
+            "phone": phone,
+            "name": name or "Customer",
+            "email": email,
+            "total_revenue": revenue,
+            "loyalty_points": math.floor(revenue / 100),
+            "time_by_activity": {k: v for k, v in activity_minutes.items() if v},
+            "visit_dates": [visit_iso],
+            "balance": balance_delta,
+            "redemptions": [],
+            "first_visit_at": now_iso,
+            "last_visit_at": now_iso,
+            "created_at": now_iso,
+            "updated_at": now_iso,
+        })
 
 
 # ------- Auth Models -------
@@ -240,7 +302,11 @@ def compute_session_amount(rule: dict, quantity: Optional[int], models_selected:
     elif rule["rate_type"] == "tiered_qty":
         if not quantity or quantity < 1:
             raise HTTPException(400, "quantity is required for this activity")
-        interval_price = quantity * _tier_price_for_qty(rule["tiers"], quantity)
+        tier_price = _tier_price_for_qty(rule["tiers"], quantity)
+        if rule.get("tier_pricing", "per_unit") == "exact":
+            interval_price = tier_price
+        else:
+            interval_price = quantity * tier_price
     elif rule["rate_type"] == "per_model":
         if not models_selected:
             raise HTTPException(400, "at least one model selection is required for this activity")
@@ -316,6 +382,7 @@ async def create_booking(body: BookingCreate, _=Depends(get_current_user)):
     end_dt = body.start_time + timedelta(minutes=body.duration_minutes)
     await _check_conflict(body.activities, body.start_time, end_dt)
     doc = body.model_dump()
+    doc["customer_phone"] = normalize_phone(body.customer_phone)
     doc["start_time"] = to_iso(body.start_time)
     doc["end_time"] = to_iso(end_dt)
     doc["status"] = "scheduled"
@@ -348,6 +415,8 @@ async def update_booking(booking_id: str, body: BookingUpdate, _=Depends(get_cur
     if not current:
         raise HTTPException(404, "Not found")
     upd = {k: v for k, v in body.model_dump(exclude_none=True).items()}
+    if "customer_phone" in upd:
+        upd["customer_phone"] = normalize_phone(upd["customer_phone"])
     if "start_time" in upd:
         upd["start_time"] = to_iso(upd["start_time"])
     if "start_time" in upd or "duration_minutes" in upd:
@@ -463,6 +532,8 @@ class TeamCreate(BaseModel):
     name: Optional[str] = ""
     num_players: Optional[int] = None
     booking_id: Optional[str] = None
+    customer_phone: str
+    customer_email: Optional[EmailStr] = None
 
 
 class ModelSelection(BaseModel):
@@ -518,6 +589,8 @@ async def create_team(body: TeamCreate, _=Depends(get_current_user)):
         "num_players": body.num_players,
         "status": "active",
         "linked_booking_id": body.booking_id,
+        "customer_phone": normalize_phone(body.customer_phone),
+        "customer_email": body.customer_email,
         "advance_amount": (booking.get("advance") or 0) if booking else 0,
         "created_at": to_iso(datetime.now(timezone.utc)),
     }
@@ -613,6 +686,15 @@ async def add_session(team_id: str, body: SessionCreate, _=Depends(get_current_u
     return serialize(doc)
 
 
+@api.delete("/teams/{team_id}/sessions/{session_id}")
+async def delete_session(team_id: str, session_id: str, _=Depends(get_current_user)):
+    session = await _get_session_or_404(team_id, session_id)
+    if session["status"] != "pending":
+        raise HTTPException(400, "Only a not-yet-started game can be removed")
+    await db.team_sessions.delete_one({"_id": ObjectId(session_id)})
+    return {"ok": True}
+
+
 @api.patch("/teams/{team_id}/sessions/{session_id}/start")
 async def start_session(team_id: str, session_id: str, _=Depends(get_current_user)):
     session = await _get_session_or_404(team_id, session_id)
@@ -670,8 +752,14 @@ async def stop_session(team_id: str, session_id: str, _=Depends(get_current_user
     return serialize(doc)
 
 
+class TeamEndBody(BaseModel):
+    payment_method: Literal["upi", "card", "cash"]
+    amount_paid: float
+    balance_settled: bool = True
+
+
 @api.post("/teams/{team_id}/end")
-async def end_team(team_id: str, _=Depends(get_current_user)):
+async def end_team(team_id: str, body: TeamEndBody, _=Depends(get_current_user)):
     team = await _get_team_or_404(team_id)
     if team["status"] != "active":
         raise HTTPException(400, "Team is already ended")
@@ -685,15 +773,211 @@ async def end_team(team_id: str, _=Depends(get_current_user)):
     total = round(sum(s["amount"] for s in completed), 2)
     advance = team.get("advance_amount", 0) or 0
     amount_due = round(total - advance, 2)
+    balance = round(amount_due - body.amount_paid, 2)
     ended_at = to_iso(datetime.now(timezone.utc))
     await db.teams.update_one(
         {"_id": ObjectId(team_id)},
-        {"$set": {"status": "completed", "ended_at": ended_at, "total_amount": total, "amount_due": amount_due}},
+        {"$set": {
+            "status": "completed",
+            "ended_at": ended_at,
+            "total_amount": total,
+            "amount_due": amount_due,
+            "payment_method": body.payment_method,
+            "amount_paid": body.amount_paid,
+            "balance": balance,
+            "balance_settled": body.balance_settled,
+        }},
     )
+
+    activity_minutes: dict = {}
+    for s in completed:
+        activity_minutes[s["activity"]] = activity_minutes.get(s["activity"], 0) + (s.get("duration_minutes") or 0)
+    await _record_visit(
+        phone=team["customer_phone"],
+        name=team.get("name") or "Customer",
+        email=team.get("customer_email"),
+        revenue=total,
+        activity_minutes=activity_minutes,
+        visit_date=datetime.now(timezone.utc).date(),
+        balance_delta=0.0 if body.balance_settled else balance,
+    )
+
     doc = await db.teams.find_one({"_id": ObjectId(team_id)})
     out = serialize(doc)
     out["sessions"] = [serialize(s) for s in completed]
     return out
+
+
+# =====================================================
+# CUSTOMERS
+# =====================================================
+class CustomerUpdate(BaseModel):
+    name: Optional[str] = None
+    email: Optional[EmailStr] = None
+
+
+class RedeemBody(BaseModel):
+    points: int
+    note: Optional[str] = ""
+
+
+class SettleBalanceBody(BaseModel):
+    amount: float
+    note: Optional[str] = ""
+
+
+def _customer_out(doc: dict) -> dict:
+    d = dict(doc)
+    d["id"] = str(d.pop("_id"))
+    d["total_visits"] = len(d.get("visit_dates") or [])
+    return d
+
+
+async def _get_customer_or_404(phone: str) -> dict:
+    customer = await db.customers.find_one({"phone": normalize_phone(phone)})
+    if not customer:
+        raise HTTPException(404, "Customer not found")
+    return customer
+
+
+@api.get("/customers")
+async def list_customers(search: Optional[str] = None, _=Depends(get_current_user)):
+    q: dict = {}
+    if search:
+        q["$or"] = [
+            {"phone": {"$regex": re.escape(search), "$options": "i"}},
+            {"name": {"$regex": re.escape(search), "$options": "i"}},
+        ]
+    docs = await db.customers.find(q).sort("last_visit_at", -1).to_list(5000)
+    return [_customer_out(d) for d in docs]
+
+
+@api.get("/customers/{phone}")
+async def get_customer(phone: str, _=Depends(get_current_user)):
+    return _customer_out(await _get_customer_or_404(phone))
+
+
+@api.patch("/customers/{phone}")
+async def update_customer(phone: str, body: CustomerUpdate, _=Depends(get_current_user)):
+    customer = await _get_customer_or_404(phone)
+    upd = {k: v for k, v in body.model_dump(exclude_none=True).items()}
+    if upd:
+        upd["updated_at"] = to_iso(datetime.now(timezone.utc))
+        await db.customers.update_one({"_id": customer["_id"]}, {"$set": upd})
+    return _customer_out(await db.customers.find_one({"_id": customer["_id"]}))
+
+
+@api.post("/customers/{phone}/redeem")
+async def redeem_points(phone: str, body: RedeemBody, _=Depends(get_current_user)):
+    customer = await _get_customer_or_404(phone)
+    if body.points <= 0:
+        raise HTTPException(400, "points must be positive")
+    if body.points > customer.get("loyalty_points", 0):
+        raise HTTPException(400, "Not enough loyalty points")
+    now_iso = to_iso(datetime.now(timezone.utc))
+    await db.customers.update_one(
+        {"_id": customer["_id"]},
+        {
+            "$inc": {"loyalty_points": -body.points},
+            "$push": {"redemptions": {"points": body.points, "note": body.note or "", "redeemed_at": now_iso}},
+            "$set": {"updated_at": now_iso},
+        },
+    )
+    return _customer_out(await db.customers.find_one({"_id": customer["_id"]}))
+
+
+@api.post("/customers/{phone}/settle-balance")
+async def settle_balance(phone: str, body: SettleBalanceBody, _=Depends(get_current_user)):
+    customer = await _get_customer_or_404(phone)
+    current_balance = customer.get("balance", 0) or 0
+    if current_balance > 0:
+        delta = -min(body.amount, current_balance)
+    elif current_balance < 0:
+        delta = min(body.amount, -current_balance)
+    else:
+        raise HTTPException(400, "This customer has no outstanding balance")
+    now_iso = to_iso(datetime.now(timezone.utc))
+    await db.customers.update_one(
+        {"_id": customer["_id"]},
+        {
+            "$inc": {"balance": delta},
+            "$push": {"redemptions": {"points": 0, "note": f"Balance settled: {body.note or ''}".strip(), "redeemed_at": now_iso}},
+            "$set": {"updated_at": now_iso},
+        },
+    )
+    return _customer_out(await db.customers.find_one({"_id": customer["_id"]}))
+
+
+# =====================================================
+# COMMUNITY
+# =====================================================
+class CommunityMemberCreate(BaseModel):
+    name: str
+    phone: str
+    email: EmailStr
+
+
+class CommunityPostCreate(BaseModel):
+    title: str
+    body: str
+    post_type: Literal["update", "tournament", "news", "game"]
+
+
+@api.get("/community/members")
+async def list_community_members(_=Depends(get_current_user)):
+    docs = await db.community_members.find({}).sort("joined_at", -1).to_list(5000)
+    return [serialize(d) for d in docs]
+
+
+@api.post("/community/members")
+async def add_community_member(body: CommunityMemberCreate, _=Depends(get_current_user)):
+    phone = normalize_phone(body.phone)
+    if await db.community_members.find_one({"phone": phone}):
+        raise HTTPException(409, "This phone number is already in the community")
+    source = "customer" if await db.customers.find_one({"phone": phone}) else "manual"
+    doc = {
+        "name": body.name,
+        "phone": phone,
+        "email": body.email,
+        "source": source,
+        "joined_at": to_iso(datetime.now(timezone.utc)),
+    }
+    res = await db.community_members.insert_one(doc)
+    doc["_id"] = res.inserted_id
+    return serialize(doc)
+
+
+@api.delete("/community/members/{member_id}")
+async def remove_community_member(member_id: str, _=Depends(get_current_user)):
+    await db.community_members.delete_one({"_id": ObjectId(member_id)})
+    return {"ok": True}
+
+
+@api.get("/community/posts")
+async def list_community_posts(_=Depends(get_current_user)):
+    docs = await db.community_posts.find({}).sort("created_at", -1).to_list(2000)
+    return [serialize(d) for d in docs]
+
+
+@api.post("/community/posts")
+async def create_community_post(body: CommunityPostCreate, _=Depends(get_current_user)):
+    recipients_count = await db.community_members.count_documents({})
+    doc = {
+        "title": body.title,
+        "body": body.body,
+        "post_type": body.post_type,
+        "recipients_count": recipients_count,
+        "created_at": to_iso(datetime.now(timezone.utc)),
+    }
+    res = await db.community_posts.insert_one(doc)
+    doc["_id"] = res.inserted_id
+    return serialize(doc)
+
+
+@api.delete("/community/posts/{post_id}")
+async def delete_community_post(post_id: str, _=Depends(get_current_user)):
+    await db.community_posts.delete_one({"_id": ObjectId(post_id)})
+    return {"ok": True}
 
 
 # =====================================================
@@ -1006,6 +1290,8 @@ async def startup():
     await db.transactions.create_index("date")
     await db.team_sessions.create_index("team_id")
     await db.teams.create_index("status")
+    await db.customers.create_index("phone", unique=True)
+    await db.community_members.create_index("phone", unique=True)
 
     if await db.pricing_rules.count_documents({}) == 0:
         seeded_at = to_iso(datetime.now(timezone.utc))
