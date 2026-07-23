@@ -14,6 +14,10 @@ export const activityLabel = (key) =>
 export const activityCount = (key) =>
   ACTIVITIES.find((a) => a.key === key)?.count || 1;
 
+// Bookings may carry the new `activities` array or the legacy singular `activity` string.
+export const bookingActivities = (b) =>
+  b.activities || (b.activity ? [b.activity] : []);
+
 export const CATEGORIES = {
   income: ["Bookings", "Walk-ins", "Membership", "Cafe", "Merchandise", "Other"],
   expense: ["Rent", "Utilities", "Salaries", "Maintenance", "Purchase", "Marketing", "Other"],

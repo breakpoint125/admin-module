@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import api from "@/lib/api";
-import { ACTIVITIES, activityLabel, activityCount, fmtINR } from "@/lib/constants";
+import { ACTIVITIES, activityLabel, activityCount, fmtINR, bookingActivities } from "@/lib/constants";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -12,7 +12,6 @@ import {
   DialogTitle,
   DialogFooter,
 } from "@/components/ui/dialog";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
 import { Plus, Trash2, ChevronLeft, ChevronRight, Clock, Pencil, CheckCircle2 } from "lucide-react";
@@ -26,13 +25,12 @@ function toLocalISO(d) {
 
 function BookingDialog({ open, onOpenChange, defaultActivity, editing, onSaved }) {
   const [form, setForm] = useState({
-    activity: "pool",
-    unit_index: 0,
+    activities: ["pool"],
     customer_name: "",
     customer_phone: "",
     start_time: toLocalISO(new Date()),
     duration_minutes: 60,
-    price: 300,
+    advance: "",
     notes: "",
   });
 
@@ -40,40 +38,49 @@ function BookingDialog({ open, onOpenChange, defaultActivity, editing, onSaved }
     if (!open) return;
     if (editing) {
       setForm({
-        activity: editing.activity,
-        unit_index: editing.unit_index || 0,
+        activities: bookingActivities(editing),
         customer_name: editing.customer_name,
         customer_phone: editing.customer_phone,
         start_time: toLocalISO(new Date(editing.start_time)),
         duration_minutes: editing.duration_minutes,
-        price: editing.price,
+        advance: editing.advance ?? "",
         notes: editing.notes || "",
       });
     } else {
       const d = new Date();
       d.setSeconds(0, 0);
       setForm({
-        activity: defaultActivity || "pool",
-        unit_index: 0,
+        activities: [defaultActivity || "pool"],
         customer_name: "",
         customer_phone: "",
         start_time: toLocalISO(d),
         duration_minutes: 60,
-        price: 300,
+        advance: "",
         notes: "",
       });
     }
   }, [open, defaultActivity, editing]);
 
+  const toggleActivity = (key) => {
+    setForm((f) => ({
+      ...f,
+      activities: f.activities.includes(key)
+        ? f.activities.filter((k) => k !== key)
+        : [...f.activities, key],
+    }));
+  };
+
   const submit = async (e) => {
     e.preventDefault();
     try {
       const payload = {
-        ...form,
+        activities: form.activities,
+        customer_name: form.customer_name,
+        customer_phone: form.customer_phone,
         start_time: new Date(form.start_time).toISOString(),
         duration_minutes: Number(form.duration_minutes),
-        price: Number(form.price),
-        unit_index: Number(form.unit_index),
+        advance: form.advance === "" ? null : Number(form.advance),
+        notes: form.notes,
       };
       if (editing) {
         await api.patch(`/bookings/${editing.id}`, payload);
@@ -90,8 +97,6 @@ function BookingDialog({ open, onOpenChange, defaultActivity, editing, onSaved }
     }
   };
 
-  const units = activityCount(form.activity);
-
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="bg-[#14141A] border-[#1F1F2E] text-white max-w-lg" data-testid="booking-dialog">
@@ -102,27 +107,28 @@ function BookingDialog({ open, onOpenChange, defaultActivity, editing, onSaved }
         </DialogHeader>
         <form onSubmit={submit} className="grid grid-cols-2 gap-4">
           <div className="col-span-2">
-            <Label className="text-[#94A3B8]">Activity</Label>
-            <Select value={form.activity} onValueChange={(v) => setForm({ ...form, activity: v, unit_index: 0 })}>
-              <SelectTrigger data-testid="booking-activity" className="bg-[#0A0A0E] border-[#1F1F2E]"><SelectValue /></SelectTrigger>
-              <SelectContent className="bg-[#14141A] border-[#1F1F2E] text-white">
-                {ACTIVITIES.map((a) => <SelectItem key={a.key} value={a.key}>{a.label}</SelectItem>)}
-              </SelectContent>
-            </Select>
-          </div>
-          {units > 1 && (
-            <div className="col-span-2">
-              <Label className="text-[#94A3B8]">Unit</Label>
-              <Select value={String(form.unit_index)} onValueChange={(v) => setForm({ ...form, unit_index: Number(v) })}>
-                <SelectTrigger data-testid="booking-unit" className="bg-[#0A0A0E] border-[#1F1F2E]"><SelectValue /></SelectTrigger>
-                <SelectContent className="bg-[#14141A] border-[#1F1F2E] text-white">
-                  {Array.from({ length: units }).map((_, i) => (
-                    <SelectItem key={i} value={String(i)}>{activityLabel(form.activity)} #{i + 1}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+            <Label className="text-[#94A3B8]">Activities (select one or more)</Label>
+            <div className="flex flex-wrap gap-2 mt-1.5">
+              {ACTIVITIES.map((a) => {
+                const selected = form.activities.includes(a.key);
+                return (
+                  <button
+                    key={a.key}
+                    type="button"
+                    onClick={() => toggleActivity(a.key)}
+                    data-testid={`booking-activity-chip-${a.key}`}
+                    className={`text-xs px-3 py-1.5 rounded-full border transition-colors ${
+                      selected
+                        ? "bg-[#EAB308] text-[#0A0A0E] border-[#EAB308]"
+                        : "border-[#1F1F2E] text-[#94A3B8] hover:text-white hover:border-[#94A3B8]"
+                    }`}
+                  >
+                    {a.label}
+                  </button>
+                );
+              })}
             </div>
-          )}
+          </div>
           <div>
             <Label className="text-[#94A3B8]">Customer Name</Label>
             <Input required value={form.customer_name} onChange={(e) => setForm({ ...form, customer_name: e.target.value })}
@@ -146,10 +152,10 @@ function BookingDialog({ open, onOpenChange, defaultActivity, editing, onSaved }
               data-testid="booking-duration" className="bg-[#0A0A0E] border-[#1F1F2E]" />
           </div>
           <div>
-            <Label className="text-[#94A3B8]">Price (₹)</Label>
-            <Input type="number" min="0" required value={form.price}
-              onChange={(e) => setForm({ ...form, price: e.target.value })}
-              data-testid="booking-price" className="bg-[#0A0A0E] border-[#1F1F2E]" />
+            <Label className="text-[#94A3B8]">Advance (₹, optional)</Label>
+            <Input type="number" min="0" value={form.advance}
+              onChange={(e) => setForm({ ...form, advance: e.target.value })}
+              data-testid="booking-advance" className="bg-[#0A0A0E] border-[#1F1F2E]" />
           </div>
           <div className="col-span-2">
             <Label className="text-[#94A3B8]">Notes</Label>
@@ -157,7 +163,8 @@ function BookingDialog({ open, onOpenChange, defaultActivity, editing, onSaved }
               className="bg-[#0A0A0E] border-[#1F1F2E]" />
           </div>
           <DialogFooter className="col-span-2">
-            <Button type="submit" data-testid="booking-submit-btn" className="bg-[#EAB308] hover:bg-[#FDE047] text-[#0A0A0E]">
+            <Button type="submit" disabled={form.activities.length === 0} data-testid="booking-submit-btn"
+              className="bg-[#EAB308] hover:bg-[#FDE047] text-[#0A0A0E] disabled:opacity-30">
               {editing ? "Update Booking" : "Create Booking"}
             </Button>
           </DialogFooter>
@@ -176,8 +183,7 @@ const statusBadge = {
 function WeekCalendar({ bookings, activity, onDelete, onEdit, onComplete }) {
   const [anchor, setAnchor] = useState(() => startOfWeek(new Date(), { weekStartsOn: 1 }));
   const days = Array.from({ length: 7 }).map((_, i) => addDays(anchor, i));
-  const units = activityCount(activity);
-  const filtered = bookings.filter((b) => b.activity === activity);
+  const filtered = bookings.filter((b) => bookingActivities(b).includes(activity));
 
   return (
     <div className="bg-[#14141A] border border-[#1F1F2E] rounded-lg p-6">
@@ -198,7 +204,7 @@ function WeekCalendar({ bookings, activity, onDelete, onEdit, onComplete }) {
         </div>
       </div>
 
-      <div className="grid grid-cols-7 gap-2">
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
         {days.map((day) => {
           const dayBookings = filtered.filter((b) => isSameDay(new Date(b.start_time), day))
             .sort((a, b) => new Date(a.start_time) - new Date(b.start_time));
@@ -208,7 +214,9 @@ function WeekCalendar({ bookings, activity, onDelete, onEdit, onComplete }) {
               <div className="text-[10px] uppercase tracking-widest text-[#94A3B8]">{format(day, "EEE")}</div>
               <div className={`font-heading text-lg font-bold ${isToday ? "text-[#EAB308]" : ""}`}>{format(day, "d")}</div>
               <div className="mt-2 space-y-1.5">
-                {dayBookings.map((b) => (
+                {dayBookings.map((b) => {
+                  const otherActivities = bookingActivities(b).filter((a) => a !== activity);
+                  return (
                   <div key={b.id} className={`group text-xs bg-[#14141A] border border-[#1F1F2E] rounded p-1.5 hover:border-[#EAB308]/50 transition-colors ${b.status === "cancelled" ? "opacity-50" : ""}`}
                     data-testid={`booking-card-${b.id}`}>
                     <div className="flex items-center justify-between gap-1">
@@ -235,18 +243,28 @@ function WeekCalendar({ bookings, activity, onDelete, onEdit, onComplete }) {
                       {format(new Date(b.start_time), "HH:mm")} · {b.duration_minutes}m
                     </div>
                     <div className="flex items-center gap-1 mt-1 flex-wrap">
-                      {units > 1 && (
+                      {b.unit_index != null && (
                         <Badge variant="outline" className="text-[9px] py-0 px-1 border-[#1F1F2E] text-[#94A3B8]">
-                          #{(b.unit_index || 0) + 1}
+                          #{b.unit_index + 1}
                         </Badge>
                       )}
                       <Badge className={`text-[9px] py-0 px-1 border-0 ${statusBadge[b.status] || ""}`}>
                         {b.status}
                       </Badge>
+                      {otherActivities.length > 0 && (
+                        <Badge variant="outline" className="text-[9px] py-0 px-1 border-[#1F1F2E] text-[#EAB308]">
+                          + {otherActivities.map((a) => activityLabel(a)).join(", ")}
+                        </Badge>
+                      )}
                     </div>
-                    <div className="text-[10px] text-[#EAB308] mt-0.5">{fmtINR(b.price)}</div>
+                    {b.advance ? (
+                      <div className="text-[10px] text-[#EAB308] mt-0.5">Advance: {fmtINR(b.advance)}</div>
+                    ) : b.price ? (
+                      <div className="text-[10px] text-[#EAB308] mt-0.5">{fmtINR(b.price)}</div>
+                    ) : null}
                   </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           );

@@ -65,7 +65,7 @@ function PricingCard({ rule, onSaved }) {
   const intervalNote = rule.billing_unit_minutes === 60 ? "per hour" : "per 15 min";
 
   return (
-    <div className="bg-[#14141A] border border-[#1F1F2E] rounded-lg p-6 space-y-4" data-testid={`pricing-card-${rule.key}`}>
+    <div className="bg-[#14141A] border border-[#1F1F2E] rounded-lg p-4 sm:p-6 space-y-4" data-testid={`pricing-card-${rule.key}`}>
       <div className="flex items-center justify-between">
         <div>
           <div className="font-heading text-lg font-bold tracking-tight">{rule.label}</div>
@@ -91,7 +91,7 @@ function PricingCard({ rule, onSaved }) {
       )}
 
       {rule.rate_type === "tiered_qty" && (
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
           {form.tiers.map((tier, i) => (
             <div key={i}>
               <Label className="text-[#94A3B8]">
@@ -110,7 +110,7 @@ function PricingCard({ rule, onSaved }) {
       )}
 
       {rule.rate_type === "per_model" && (
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
           {form.models.map((model, i) => (
             <div key={model.key}>
               <Label className="text-[#94A3B8]">{model.label}</Label>

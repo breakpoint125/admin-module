@@ -177,21 +177,21 @@ export default function Finances() {
 
   return (
     <div className="space-y-6" data-testid="finances-page">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <div className="text-xs uppercase tracking-widest text-[#EAB308] mb-2">Ledger</div>
-          <h1 className="font-heading text-4xl font-bold tracking-tight">Income & Expenses</h1>
+          <h1 className="font-heading text-3xl sm:text-4xl font-bold tracking-tight">Income & Expenses</h1>
           <p className="text-sm text-[#94A3B8] mt-1">All financial transactions in one place.</p>
         </div>
         {view === "ledger" && (
           <Button onClick={openNew} data-testid="new-txn-btn"
-            className="bg-[#EAB308] hover:bg-[#FDE047] text-[#0A0A0E]">
+            className="bg-[#EAB308] hover:bg-[#FDE047] text-[#0A0A0E] w-full sm:w-auto">
             <Plus className="w-4 h-4 mr-2" /> Add Transaction
           </Button>
         )}
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 sm:gap-6">
         <div className="bg-[#14141A] border border-[#1F1F2E] rounded-lg p-6">
           <div className="text-[11px] uppercase tracking-widest text-[#94A3B8] mb-2 flex items-center gap-2"><TrendingUp className="w-3 h-3" /> Total Income</div>
           <div className="font-heading text-3xl font-bold text-[#10B981]">{fmtINR(totals.income)}</div>
@@ -209,25 +209,25 @@ export default function Finances() {
       </div>
 
       <Tabs value={view} onValueChange={setView}>
-        <TabsList className="bg-[#14141A] border border-[#1F1F2E]">
-          <TabsTrigger value="ledger" data-testid="view-ledger" className="data-[state=active]:bg-[#EAB308] data-[state=active]:text-[#0A0A0E]">Ledger</TabsTrigger>
-          <TabsTrigger value="teams" data-testid="view-teams" className="data-[state=active]:bg-[#EAB308] data-[state=active]:text-[#0A0A0E]">Team Sessions</TabsTrigger>
-          <TabsTrigger value="pricing" data-testid="view-pricing" className="data-[state=active]:bg-[#EAB308] data-[state=active]:text-[#0A0A0E]">Pricing Settings</TabsTrigger>
+        <TabsList className="bg-[#14141A] border border-[#1F1F2E] w-full sm:w-auto overflow-x-auto justify-start">
+          <TabsTrigger value="ledger" data-testid="view-ledger" className="data-[state=active]:bg-[#EAB308] data-[state=active]:text-[#0A0A0E] whitespace-nowrap">Ledger</TabsTrigger>
+          <TabsTrigger value="teams" data-testid="view-teams" className="data-[state=active]:bg-[#EAB308] data-[state=active]:text-[#0A0A0E] whitespace-nowrap">Team Sessions</TabsTrigger>
+          <TabsTrigger value="pricing" data-testid="view-pricing" className="data-[state=active]:bg-[#EAB308] data-[state=active]:text-[#0A0A0E] whitespace-nowrap">Pricing Settings</TabsTrigger>
         </TabsList>
       </Tabs>
 
       {view === "ledger" && (
         <>
           <Tabs value={filter} onValueChange={setFilter}>
-            <TabsList className="bg-[#14141A] border border-[#1F1F2E]">
-              <TabsTrigger value="all" data-testid="filter-all" className="data-[state=active]:bg-[#EAB308] data-[state=active]:text-[#0A0A0E]">All</TabsTrigger>
-              <TabsTrigger value="income" data-testid="filter-income" className="data-[state=active]:bg-[#EAB308] data-[state=active]:text-[#0A0A0E]">Income</TabsTrigger>
-              <TabsTrigger value="expense" data-testid="filter-expense" className="data-[state=active]:bg-[#EAB308] data-[state=active]:text-[#0A0A0E]">Expenses</TabsTrigger>
+            <TabsList className="bg-[#14141A] border border-[#1F1F2E] w-full sm:w-auto overflow-x-auto justify-start">
+              <TabsTrigger value="all" data-testid="filter-all" className="data-[state=active]:bg-[#EAB308] data-[state=active]:text-[#0A0A0E] whitespace-nowrap">All</TabsTrigger>
+              <TabsTrigger value="income" data-testid="filter-income" className="data-[state=active]:bg-[#EAB308] data-[state=active]:text-[#0A0A0E] whitespace-nowrap">Income</TabsTrigger>
+              <TabsTrigger value="expense" data-testid="filter-expense" className="data-[state=active]:bg-[#EAB308] data-[state=active]:text-[#0A0A0E] whitespace-nowrap">Expenses</TabsTrigger>
             </TabsList>
           </Tabs>
 
-          <div className="bg-[#14141A] border border-[#1F1F2E] rounded-lg overflow-hidden">
-            <table className="w-full text-sm">
+          <div className="bg-[#14141A] border border-[#1F1F2E] rounded-lg overflow-x-auto">
+            <table className="w-full text-sm min-w-[720px]">
               <thead className="text-[11px] uppercase tracking-widest text-[#94A3B8] border-b border-[#1F1F2E]">
                 <tr>
                   <th className="text-left px-6 py-3">Date</th>
@@ -281,7 +281,7 @@ export default function Finances() {
         </>
       )}
 
-      {view === "teams" && <TeamSessions />}
+      {view === "teams" && <TeamSessions onTeamEnded={load} />}
       {view === "pricing" && <PricingSettings />}
 
       <TxnDialog open={dialogOpen} onOpenChange={setDialogOpen} editing={editing} onSaved={load} />

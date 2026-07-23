@@ -5,6 +5,7 @@ load_dotenv(ROOT_DIR / '.env')
 
 import os
 import io
+import re
 import logging
 import bcrypt
 import jwt
@@ -261,57 +262,64 @@ def compute_session_amount(rule: dict, quantity: Optional[int], models_selected:
 # BOOKINGS
 # =====================================================
 class BookingCreate(BaseModel):
-    activity: str
-    unit_index: int = 0  # for PS5#1/#2 etc.
+    activities: List[str]
     customer_name: str
     customer_phone: str
     start_time: datetime
     duration_minutes: int
-    price: float
+    advance: Optional[float] = None
     notes: Optional[str] = ""
 
 
 class BookingUpdate(BaseModel):
-    activity: Optional[str] = None
-    unit_index: Optional[int] = None
+    activities: Optional[List[str]] = None
     customer_name: Optional[str] = None
     customer_phone: Optional[str] = None
     start_time: Optional[datetime] = None
     duration_minutes: Optional[int] = None
-    price: Optional[float] = None
+    advance: Optional[float] = None
     notes: Optional[str] = None
     status: Optional[Literal["scheduled", "completed", "cancelled"]] = None
 
 
-async def _check_conflict(activity: str, unit_index: int, start: datetime, end: datetime, exclude_id: Optional[str] = None):
+async def _check_conflict(activities: List[str], start: datetime, end: datetime, exclude_id: Optional[str] = None):
     s_iso, e_iso = to_iso(start), to_iso(end)
-    q: dict = {
-        "activity": activity,
-        "unit_index": unit_index,
-        "status": {"$ne": "cancelled"},
-        "start_time": {"$lt": e_iso},
-        "end_time": {"$gt": s_iso},
-    }
-    if exclude_id:
-        q["_id"] = {"$ne": ObjectId(exclude_id)}
-    clash = await db.bookings.find_one(q)
-    if clash:
-        raise HTTPException(
-            409,
-            f"Conflicts with booking for {clash.get('customer_name')} at {clash['start_time'][11:16]}",
-        )
+    for activity in activities:
+        capacity = ACTIVITIES.get(activity, {}).get("count", 1)
+        q: dict = {
+            "$or": [{"activities": activity}, {"activity": activity}],
+            "status": {"$ne": "cancelled"},
+            "start_time": {"$lt": e_iso},
+            "end_time": {"$gt": s_iso},
+        }
+        if exclude_id:
+            q["_id"] = {"$ne": ObjectId(exclude_id)}
+        overlapping = await db.bookings.count_documents(q)
+        if overlapping >= capacity:
+            raise HTTPException(
+                409,
+                f"No {ACTIVITIES.get(activity, {}).get('label', activity)} unit available at that time (all {capacity} booked)",
+            )
+
+
+def _booking_activities(doc: dict) -> List[str]:
+    return doc.get("activities") or ([doc["activity"]] if "activity" in doc else [])
 
 
 @api.post("/bookings")
 async def create_booking(body: BookingCreate, _=Depends(get_current_user)):
-    if body.activity not in ACTIVITIES:
-        raise HTTPException(400, "Invalid activity")
+    if not body.activities:
+        raise HTTPException(400, "Select at least one activity")
+    for a in body.activities:
+        if a not in ACTIVITIES:
+            raise HTTPException(400, f"Invalid activity '{a}'")
     end_dt = body.start_time + timedelta(minutes=body.duration_minutes)
-    await _check_conflict(body.activity, body.unit_index, body.start_time, end_dt)
+    await _check_conflict(body.activities, body.start_time, end_dt)
     doc = body.model_dump()
     doc["start_time"] = to_iso(body.start_time)
     doc["end_time"] = to_iso(end_dt)
     doc["status"] = "scheduled"
+    doc["linked_team_id"] = None
     doc["created_at"] = to_iso(datetime.now(timezone.utc))
     res = await db.bookings.insert_one(doc)
     doc["_id"] = res.inserted_id
@@ -327,7 +335,7 @@ async def list_bookings(
 ):
     q: dict = {}
     if activity:
-        q["activity"] = activity
+        q["$or"] = [{"activities": activity}, {"activity": activity}]
     if start and end:
         q["start_time"] = {"$gte": start, "$lte": end}
     docs = await db.bookings.find(q).sort("start_time", 1).to_list(2000)
@@ -351,29 +359,29 @@ async def update_booking(booking_id: str, body: BookingUpdate, _=Depends(get_cur
         st = datetime.fromisoformat(current["start_time"])
         end_dt = datetime.fromisoformat(current["end_time"])
 
-    if any(k in upd for k in ("start_time", "duration_minutes", "unit_index", "activity")):
+    if any(k in upd for k in ("start_time", "duration_minutes", "activities")):
         new_status = upd.get("status", current.get("status", "scheduled"))
         if new_status != "cancelled":
             await _check_conflict(
-                upd.get("activity", current["activity"]),
-                upd.get("unit_index", current.get("unit_index", 0)),
+                upd.get("activities", _booking_activities(current)),
                 st,
                 end_dt,
                 exclude_id=booking_id,
             )
-    # Auto-generate income transaction when marked completed
+    # Auto-generate income transaction when marked completed (legacy single-price bookings only)
     if upd.get("status") == "completed" and current.get("status") != "completed":
         merged = {**current, **upd}
-        await db.transactions.insert_one({
-            "type": "income",
-            "category": "Bookings",
-            "activity": merged["activity"],
-            "amount": merged.get("price", 0),
-            "description": f"Booking · {merged.get('customer_name', '')}",
-            "date": merged.get("end_time", merged["start_time"]),
-            "booking_id": booking_id,
-            "created_at": to_iso(datetime.now(timezone.utc)),
-        })
+        if merged.get("price"):
+            await db.transactions.insert_one({
+                "type": "income",
+                "category": "Bookings",
+                "activity": merged.get("activity", ""),
+                "amount": merged.get("price", 0),
+                "description": f"Booking · {merged.get('customer_name', '')}",
+                "date": merged.get("end_time", merged["start_time"]),
+                "booking_id": booking_id,
+                "created_at": to_iso(datetime.now(timezone.utc)),
+            })
     await db.bookings.update_one({"_id": ObjectId(booking_id)}, {"$set": upd})
     doc = await db.bookings.find_one({"_id": ObjectId(booking_id)})
     return serialize(doc)
@@ -454,6 +462,7 @@ async def delete_txn(txn_id: str, _=Depends(get_current_user)):
 class TeamCreate(BaseModel):
     name: Optional[str] = ""
     num_players: Optional[int] = None
+    booking_id: Optional[str] = None
 
 
 class ModelSelection(BaseModel):
@@ -483,11 +492,61 @@ async def _get_session_or_404(team_id: str, session_id: str) -> dict:
 
 @api.post("/teams")
 async def create_team(body: TeamCreate, _=Depends(get_current_user)):
-    doc = body.model_dump()
-    doc["status"] = "active"
-    doc["created_at"] = to_iso(datetime.now(timezone.utc))
+    booking = None
+    if body.booking_id:
+        booking = await db.bookings.find_one({"_id": ObjectId(body.booking_id)})
+        if not booking:
+            raise HTTPException(404, "Booking not found")
+        if booking.get("linked_team_id"):
+            raise HTTPException(400, "This booking's advance has already been applied to a team")
+        if booking.get("status") == "cancelled":
+            raise HTTPException(400, "Cannot link a cancelled booking")
+
+    name = (body.name or "").strip()
+    if not name and booking:
+        name = booking.get("customer_name", "")
+    if name:
+        existing = await db.teams.find_one({
+            "status": "active",
+            "name": {"$regex": f"^{re.escape(name)}$", "$options": "i"},
+        })
+        if existing:
+            raise HTTPException(409, f"An active team named '{name}' already exists")
+
+    doc = {
+        "name": name,
+        "num_players": body.num_players,
+        "status": "active",
+        "linked_booking_id": body.booking_id,
+        "advance_amount": (booking.get("advance") or 0) if booking else 0,
+        "created_at": to_iso(datetime.now(timezone.utc)),
+    }
     res = await db.teams.insert_one(doc)
     doc["_id"] = res.inserted_id
+    team_id = str(res.inserted_id)
+
+    if booking:
+        await db.bookings.update_one(
+            {"_id": booking["_id"]},
+            {"$set": {"linked_team_id": team_id, "status": "completed"}},
+        )
+        for activity in _booking_activities(booking):
+            rule = await db.pricing_rules.find_one({"key": activity})
+            if rule and rule["rate_type"] == "flat":
+                await db.team_sessions.insert_one({
+                    "team_id": team_id,
+                    "activity": activity,
+                    "quantity": None,
+                    "models": None,
+                    "status": "pending",
+                    "start_time": None,
+                    "stop_time": None,
+                    "duration_minutes": None,
+                    "amount": None,
+                    "transaction_id": None,
+                    "created_at": to_iso(datetime.now(timezone.utc)),
+                })
+
     return serialize(doc)
 
 
@@ -623,11 +682,13 @@ async def end_team(team_id: str, _=Depends(get_current_user)):
         raise HTTPException(400, "Stop all sessions before ending the team")
 
     completed = await db.team_sessions.find({"team_id": team_id, "status": "completed"}).to_list(1000)
-    total = sum(s["amount"] for s in completed)
+    total = round(sum(s["amount"] for s in completed), 2)
+    advance = team.get("advance_amount", 0) or 0
+    amount_due = round(total - advance, 2)
     ended_at = to_iso(datetime.now(timezone.utc))
     await db.teams.update_one(
         {"_id": ObjectId(team_id)},
-        {"$set": {"status": "completed", "ended_at": ended_at, "total_amount": round(total, 2)}},
+        {"$set": {"status": "completed", "ended_at": ended_at, "total_amount": total, "amount_due": amount_due}},
     )
     doc = await db.teams.find_one({"_id": ObjectId(team_id)})
     out = serialize(doc)
@@ -790,8 +851,9 @@ async def analytics_summary(_=Depends(get_current_user)):
     activity_counts = {}
     activity_revenue = {}
     for b in all_bookings:
-        activity_counts[b["activity"]] = activity_counts.get(b["activity"], 0) + 1
-        activity_revenue[b["activity"]] = activity_revenue.get(b["activity"], 0) + b.get("price", 0)
+        for a in _booking_activities(b):
+            activity_counts[a] = activity_counts.get(a, 0) + 1
+            activity_revenue[a] = activity_revenue.get(a, 0) + b.get("price", 0)
 
     popular = [
         {
@@ -877,16 +939,17 @@ async def export_report(
     if kind in ("all", "bookings"):
         bookings = await db.bookings.find(bq).sort("start_time", -1).to_list(10000)
         sheets["Bookings"] = (
-            ["Start", "Activity", "Unit", "Customer", "Phone", "Duration (min)", "Price (INR)", "Status", "Notes"],
+            ["Start", "Activity", "Unit", "Customer", "Phone", "Duration (min)", "Price (INR)", "Advance (INR)", "Status", "Notes"],
             [
                 [
                     b["start_time"],
-                    ACTIVITIES.get(b["activity"], {}).get("label", b["activity"]),
-                    b.get("unit_index", 0) + 1,
+                    ", ".join(ACTIVITIES.get(a, {}).get("label", a) for a in _booking_activities(b)),
+                    (b["unit_index"] + 1) if "unit_index" in b else "",
                     b["customer_name"],
                     b["customer_phone"],
                     b["duration_minutes"],
-                    b["price"],
+                    b.get("price", 0),
+                    b.get("advance", 0),
                     b.get("status", "scheduled"),
                     b.get("notes", ""),
                 ]

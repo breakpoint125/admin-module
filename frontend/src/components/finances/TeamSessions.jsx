@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import api from "@/lib/api";
-import { fmtINR, activityCount } from "@/lib/constants";
+import { fmtINR, activityCount, activityLabel, bookingActivities } from "@/lib/constants";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -13,7 +13,9 @@ import { Plus, Play, Square, Users } from "lucide-react";
 import { toast } from "sonner";
 import { format } from "date-fns";
 
-const QTY_MAX = { ps5: 4, rc_drift: 6, rc_construction: 4 };
+// PS5 controller count is a fixed hardware limit (not inventory); RC quantities are capped
+// by physical unit count from the Bookings activity config.
+const QTY_MAX = { ps5: 4, rc_drift: activityCount("rc_drift"), rc_construction: activityCount("rc_construction") };
 
 const fmtTime = (iso) => (iso ? format(new Date(iso), "h:mm a") : "—");
 
@@ -43,11 +45,29 @@ const sessionConfigLabel = (session, rule) => {
   return "";
 };
 
-function NewTeamDialog({ open, onOpenChange, onCreated }) {
+const NO_BOOKING = "__none__";
+
+function bookingOptionLabel(b) {
+  const acts = bookingActivities(b).map((a) => activityLabel(a)).join(", ");
+  return `${b.customer_name} · ${format(new Date(b.start_time), "d MMM, h:mm a")} · ${acts}`;
+}
+
+function NewTeamDialog({ open, onOpenChange, bookings, onCreated }) {
   const [name, setName] = useState("");
   const [players, setPlayers] = useState("");
+  const [bookingId, setBookingId] = useState(NO_BOOKING);
 
-  useEffect(() => { if (open) { setName(""); setPlayers(""); } }, [open]);
+  useEffect(() => {
+    if (open) { setName(""); setPlayers(""); setBookingId(NO_BOOKING); }
+  }, [open]);
+
+  const selectBooking = (id) => {
+    setBookingId(id);
+    if (id !== NO_BOOKING) {
+      const b = bookings.find((bk) => bk.id === id);
+      if (b) setName(b.customer_name);
+    }
+  };
 
   const submit = async (e) => {
     e.preventDefault();
@@ -55,12 +75,13 @@ function NewTeamDialog({ open, onOpenChange, onCreated }) {
       await api.post("/teams", {
         name: name || undefined,
         num_players: players ? Number(players) : undefined,
+        booking_id: bookingId !== NO_BOOKING ? bookingId : undefined,
       });
       toast.success("Team created");
       onCreated();
       onOpenChange(false);
-    } catch {
-      toast.error("Failed to create team");
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || "Failed to create team");
     }
   };
 
@@ -71,6 +92,18 @@ function NewTeamDialog({ open, onOpenChange, onCreated }) {
           <DialogTitle className="font-heading tracking-tight">New Team</DialogTitle>
         </DialogHeader>
         <form onSubmit={submit} className="space-y-4">
+          <div>
+            <Label className="text-[#94A3B8]">Link a Booking (optional)</Label>
+            <Select value={bookingId} onValueChange={selectBooking}>
+              <SelectTrigger data-testid="new-team-booking" className="bg-[#0A0A0E] border-[#1F1F2E]">
+                <SelectValue placeholder="No booking" />
+              </SelectTrigger>
+              <SelectContent className="bg-[#14141A] border-[#1F1F2E] text-white">
+                <SelectItem value={NO_BOOKING}>— No booking —</SelectItem>
+                {bookings.map((b) => <SelectItem key={b.id} value={b.id}>{bookingOptionLabel(b)}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </div>
           <div>
             <Label className="text-[#94A3B8]">Team Name (optional)</Label>
             <Input value={name} onChange={(e) => setName(e.target.value)}
@@ -166,7 +199,7 @@ function AddGameDialog({ open, onOpenChange, teamId, pricingRules, onAdded }) {
           )}
 
           {rule?.rate_type === "per_model" && (
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               {rule.models.map((m) => (
                 <div key={m.key}>
                   <Label className="text-[#94A3B8]">{m.label}</Label>
@@ -215,7 +248,7 @@ function SessionRow({ session, rule, teamId, now, onChange }) {
 
   return (
     <div className="border-t border-[#1F1F2E] pt-3 first:border-0 first:pt-0" data-testid={`session-row-${session.id}`}>
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <div className="font-medium">{rule?.label || session.activity}</div>
           {configLabel && <div className="text-xs text-[#94A3B8]">{configLabel}</div>}
@@ -246,7 +279,7 @@ function SessionRow({ session, rule, teamId, now, onChange }) {
       </div>
 
       {session.status === "completed" && (
-        <div className="text-xs text-[#94A3B8] mt-1 flex gap-4">
+        <div className="text-xs text-[#94A3B8] mt-1 flex flex-wrap gap-x-4 gap-y-1">
           <span>Start: {fmtTime(session.start_time)}</span>
           <span>Stop: {fmtTime(session.stop_time)}</span>
           <span>Duration: {Math.round(session.duration_minutes)} min</span>
@@ -256,7 +289,7 @@ function SessionRow({ session, rule, teamId, now, onChange }) {
   );
 }
 
-function TeamCard({ team, pricingRules, now, onChange }) {
+function TeamCard({ team, pricingRules, now, onChange, onTeamEnded }) {
   const [addOpen, setAddOpen] = useState(false);
   const hasOpenSessions = team.sessions.some((s) => s.status === "pending" || s.status === "active");
   const total = team.sessions.filter((s) => s.status === "completed").reduce((a, s) => a + s.amount, 0);
@@ -267,6 +300,7 @@ function TeamCard({ team, pricingRules, now, onChange }) {
       await api.post(`/teams/${team.id}/end`);
       toast.success("Team session ended");
       onChange();
+      onTeamEnded?.();
     } catch (err) {
       toast.error(err?.response?.data?.detail || "Failed to end team");
     }
@@ -274,7 +308,7 @@ function TeamCard({ team, pricingRules, now, onChange }) {
 
   return (
     <div className="bg-[#14141A] border border-[#1F1F2E] rounded-lg p-6 space-y-4" data-testid={`team-card-${team.id}`}>
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
           <div className="font-heading text-lg font-bold tracking-tight">{team.name || `Team ${team.id.slice(-4).toUpperCase()}`}</div>
           <div className="flex items-center gap-2 mt-1">
@@ -286,7 +320,7 @@ function TeamCard({ team, pricingRules, now, onChange }) {
         </div>
         <div className="flex items-center gap-2">
           <Button variant="outline" size="sm" onClick={() => setAddOpen(true)} data-testid={`add-game-${team.id}`}
-            className="border-[#1F1F2E] bg-transparent text-white hover:bg-[#0A0A0E]">
+            className="border-[#1F1F2E] bg-transparent text-white hover:bg-[#0A0A0E] flex-1 sm:flex-none">
             <Plus className="w-3.5 h-3.5 mr-1.5" /> Add Game
           </Button>
           <Button
@@ -295,7 +329,7 @@ function TeamCard({ team, pricingRules, now, onChange }) {
             disabled={hasOpenSessions}
             title={hasOpenSessions ? "Stop all sessions before ending the team" : ""}
             data-testid={`end-team-${team.id}`}
-            className="bg-[#EAB308] hover:bg-[#FDE047] text-[#0A0A0E] disabled:opacity-30"
+            className="bg-[#EAB308] hover:bg-[#FDE047] text-[#0A0A0E] disabled:opacity-30 flex-1 sm:flex-none"
           >
             End Team
           </Button>
@@ -314,9 +348,27 @@ function TeamCard({ team, pricingRules, now, onChange }) {
       )}
 
       {total > 0 && (
-        <div className="border-t border-[#1F1F2E] pt-3 flex items-center justify-between">
-          <div className="text-xs uppercase tracking-widest text-[#94A3B8]">Total</div>
-          <div className="font-heading text-xl font-bold text-[#EAB308]">{fmtINR(total)}</div>
+        <div className="border-t border-[#1F1F2E] pt-3 space-y-1">
+          {team.advance_amount > 0 && (
+            <>
+              <div className="flex items-center justify-between text-sm text-[#94A3B8]">
+                <div>Total</div>
+                <div>{fmtINR(total)}</div>
+              </div>
+              <div className="flex items-center justify-between text-sm text-[#94A3B8]">
+                <div>Advance Paid</div>
+                <div>-{fmtINR(team.advance_amount)}</div>
+              </div>
+            </>
+          )}
+          <div className="flex items-center justify-between">
+            <div className="text-xs uppercase tracking-widest text-[#94A3B8]">
+              {team.advance_amount > 0 ? "Amount Due" : "Total"}
+            </div>
+            <div className="font-heading text-xl font-bold text-[#EAB308]">
+              {fmtINR(total - (team.advance_amount || 0))}
+            </div>
+          </div>
         </div>
       )}
 
@@ -329,15 +381,22 @@ function CompletedTeamRow({ team, pricingRules }) {
   const [expanded, setExpanded] = useState(false);
   return (
     <div className="border-b border-[#1F1F2E] last:border-0" data-testid={`completed-team-${team.id}`}>
-      <button onClick={() => setExpanded(!expanded)} className="w-full flex items-center justify-between px-6 py-3 hover:bg-[#0A0A0E]/40 text-left">
+      <button onClick={() => setExpanded(!expanded)} className="w-full flex flex-wrap items-center justify-between gap-2 px-4 sm:px-6 py-3 hover:bg-[#0A0A0E]/40 text-left">
         <div>
           <div className="font-medium">{team.name || `Team ${team.id.slice(-4).toUpperCase()}`}</div>
           <div className="text-xs text-[#94A3B8]">{team.ended_at ? format(new Date(team.ended_at), "dd MMM yyyy, h:mm a") : ""}</div>
         </div>
-        <div className="font-heading font-bold text-[#10B981]">{fmtINR(team.total_amount || 0)}</div>
+        <div className="text-right">
+          <div className="font-heading font-bold text-[#10B981]">
+            {fmtINR(team.advance_amount > 0 ? team.amount_due : team.total_amount)}
+          </div>
+          {team.advance_amount > 0 && (
+            <div className="text-[10px] text-[#94A3B8]">of {fmtINR(team.total_amount)}</div>
+          )}
+        </div>
       </button>
       {expanded && (
-        <div className="px-6 pb-4 space-y-2">
+        <div className="px-4 sm:px-6 pb-4 space-y-2">
           {team.sessions.filter((s) => s.status === "completed").map((s) => {
             const rule = pricingRules.find((r) => r.key === s.activity);
             return (
@@ -347,22 +406,39 @@ function CompletedTeamRow({ team, pricingRules }) {
               </div>
             );
           })}
+          {team.advance_amount > 0 && (
+            <div className="border-t border-[#1F1F2E] pt-2 mt-2 space-y-1 text-sm">
+              <div className="flex items-center justify-between text-[#94A3B8]"><span>Total</span><span>{fmtINR(team.total_amount)}</span></div>
+              <div className="flex items-center justify-between text-[#94A3B8]"><span>Advance Paid</span><span>-{fmtINR(team.advance_amount)}</span></div>
+              <div className="flex items-center justify-between font-medium text-white"><span>Amount Due</span><span>{fmtINR(team.amount_due)}</span></div>
+            </div>
+          )}
         </div>
       )}
     </div>
   );
 }
 
-export default function TeamSessions() {
+export default function TeamSessions({ onTeamEnded }) {
   const [teams, setTeams] = useState([]);
   const [pricingRules, setPricingRules] = useState([]);
+  const [bookings, setBookings] = useState([]);
   const [newTeamOpen, setNewTeamOpen] = useState(false);
   const [now, setNow] = useState(Date.now());
 
   const load = () => api.get("/teams").then((r) => setTeams(r.data));
+  const loadBookings = () =>
+    api.get("/bookings").then((r) =>
+      setBookings(
+        r.data
+          .filter((b) => b.status !== "cancelled" && !b.linked_team_id)
+          .sort((a, b) => new Date(a.start_time) - new Date(b.start_time))
+      )
+    );
 
   useEffect(() => {
     load();
+    loadBookings();
     api.get("/pricing").then((r) => setPricingRules(r.data));
   }, []);
 
@@ -376,10 +452,10 @@ export default function TeamSessions() {
 
   return (
     <div className="space-y-6" data-testid="team-sessions-panel">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <p className="text-sm text-[#94A3B8]">Run a tab for a walk-in team across multiple games, then bill everything at once.</p>
         <Button onClick={() => setNewTeamOpen(true)} data-testid="new-team-btn"
-          className="bg-[#EAB308] hover:bg-[#FDE047] text-[#0A0A0E]">
+          className="bg-[#EAB308] hover:bg-[#FDE047] text-[#0A0A0E] w-full sm:w-auto">
           <Plus className="w-4 h-4 mr-2" /> New Team
         </Button>
       </div>
@@ -391,7 +467,7 @@ export default function TeamSessions() {
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           {activeTeams.map((team) => (
-            <TeamCard key={team.id} team={team} pricingRules={pricingRules} now={now} onChange={load} />
+            <TeamCard key={team.id} team={team} pricingRules={pricingRules} now={now} onChange={load} onTeamEnded={onTeamEnded} />
           ))}
         </div>
       )}
@@ -407,7 +483,8 @@ export default function TeamSessions() {
         </div>
       )}
 
-      <NewTeamDialog open={newTeamOpen} onOpenChange={setNewTeamOpen} onCreated={load} />
+      <NewTeamDialog open={newTeamOpen} onOpenChange={setNewTeamOpen} bookings={bookings}
+        onCreated={() => { load(); loadBookings(); }} />
     </div>
   );
 }
