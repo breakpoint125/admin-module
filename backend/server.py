@@ -12,6 +12,7 @@ import bcrypt
 import jwt
 from datetime import datetime, timezone, timedelta, date
 from typing import List, Optional, Literal
+from zoneinfo import ZoneInfo
 from bson import ObjectId
 from openpyxl import Workbook
 
@@ -64,13 +65,15 @@ DEFAULT_PRICING = [
     {"key": "rc_drift", "label": "RC Drift Cars", "rate_type": "tiered_qty", "tier_pricing": "per_unit",
      "billing_unit_minutes": 15, "tiers": [
         {"min_qty": 1, "max_qty": 1, "price": 150.0},
-        {"min_qty": 2, "max_qty": 3, "price": 140.0},
+        {"min_qty": 2, "max_qty": 2, "price": 140.0},
+        {"min_qty": 3, "max_qty": 3, "price": 133.33},
         {"min_qty": 4, "max_qty": None, "price": 125.0},
      ]},
     {"key": "rc_construction", "label": "RC Construction", "rate_type": "tiered_qty", "tier_pricing": "per_unit",
      "billing_unit_minutes": 15, "tiers": [
         {"min_qty": 1, "max_qty": 1, "price": 150.0},
-        {"min_qty": 2, "max_qty": 3, "price": 140.0},
+        {"min_qty": 2, "max_qty": 2, "price": 140.0},
+        {"min_qty": 3, "max_qty": 3, "price": 133.33},
         {"min_qty": 4, "max_qty": None, "price": 125.0},
      ]},
     {"key": "rc_crawler", "label": "RC Off-Road", "rate_type": "per_model",
@@ -275,7 +278,7 @@ async def update_pricing(key: str, body: PricingRuleUpdate, _=Depends(get_curren
         upd["tiers"] = [t.model_dump() for t in body.tiers]
     if body.models is not None:
         upd["models"] = [m.model_dump() for m in body.models]
-    if rule["rate_type"] == "flat" and "flat_price" not in upd:
+    if rule["rate_type"] == "flat" and "flat_price" not in upd: 
         raise HTTPException(400, "flat_price is required for this rule")
     if rule["rate_type"] == "tiered_qty" and "tiers" not in upd:
         raise HTTPException(400, "tiers is required for this rule")
@@ -295,7 +298,13 @@ def _tier_price_for_qty(tiers: list, qty: int) -> float:
     return matches[0]["price"]
 
 
-def compute_session_amount(rule: dict, quantity: Optional[int], models_selected: Optional[list], minutes: float):
+def _is_happy_hour(as_of: Optional[datetime] = None) -> bool:
+    dt = as_of or datetime.now(timezone.utc)
+    ist_time = dt.astimezone(ZoneInfo("Asia/Kolkata"))
+    return 11 <= ist_time.hour <= 14
+
+
+def compute_session_amount(rule: dict, quantity: Optional[int], models_selected: Optional[list], minutes: float, as_of: Optional[datetime] = None):
     unit_minutes = rule["billing_unit_minutes"]
     if rule["rate_type"] == "flat":
         interval_price = rule["flat_price"]
@@ -320,6 +329,8 @@ def compute_session_amount(rule: dict, quantity: Optional[int], models_selected:
         raise HTTPException(400, "Unsupported rate_type")
 
     per_minute_rate = interval_price / unit_minutes
+    if _is_happy_hour(as_of):
+        per_minute_rate *= 0.9
     amount = round(minutes * per_minute_rate, 2)
     return amount, per_minute_rate
 
@@ -722,7 +733,7 @@ async def stop_session(team_id: str, session_id: str, _=Depends(get_current_user
     start_dt = datetime.fromisoformat(session["start_time"])
     stop_dt = datetime.now(timezone.utc)
     minutes = (stop_dt - start_dt).total_seconds() / 60
-    amount, _rate = compute_session_amount(rule, session.get("quantity"), session.get("models"), minutes)
+    amount, _rate = compute_session_amount(rule, session.get("quantity"), session.get("models"), minutes, as_of=stop_dt)
     stop_iso = to_iso(stop_dt)
 
     txn_doc = {
@@ -1293,10 +1304,26 @@ async def startup():
     await db.customers.create_index("phone", unique=True)
     await db.community_members.create_index("phone", unique=True)
 
+    seeded_at = to_iso(datetime.now(timezone.utc))
     if await db.pricing_rules.count_documents({}) == 0:
-        seeded_at = to_iso(datetime.now(timezone.utc))
         await db.pricing_rules.insert_many([{**p, "updated_at": seeded_at} for p in DEFAULT_PRICING])
         logger.info("Pricing rules seeded")
+    else:
+        # Fix existing saved RC pricing if an older combined-tier format still exists.
+        for key in ("rc_drift", "rc_construction"):
+            default_rule = next((p for p in DEFAULT_PRICING if p["key"] == key), None)
+            if not default_rule:
+                continue
+            existing = await db.pricing_rules.find_one({"key": key})
+            if not existing:
+                await db.pricing_rules.insert_one({**default_rule, "updated_at": seeded_at})
+                continue
+            if existing.get("tier_pricing") != default_rule["tier_pricing"] or existing.get("tiers") != default_rule["tiers"]:
+                await db.pricing_rules.update_one(
+                    {"key": key},
+                    {"$set": {"tier_pricing": default_rule["tier_pricing"], "tiers": default_rule["tiers"], "updated_at": seeded_at}},
+                )
+                logger.info(f"Pricing rule '{key}' synced to exact per-car tiers")
 
     admin_email = os.environ["ADMIN_EMAIL"].lower()
     admin_password = os.environ["ADMIN_PASSWORD"]
